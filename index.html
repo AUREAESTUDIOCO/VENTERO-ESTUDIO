@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ERP VENTERO ESTUDIO</title>
+<title>MODULUM</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -8182,14 +8182,14 @@ const Editor = (function () {
   }
   const cajaInst = inst => cajaRect(inst, dimsDe(inst));
   const cajaFijo = f => cajaRect(f, { l: f.l, h: f.h, p: f.p });
-  // ids de los cajones de una instancia (en orden); se abren de a uno
+  // ids de los cajones de una instancia (en orden); se abren uno por uno y pueden quedar varios abiertos
   function cajonesDe(i) { const d = calcCopia(i.mid); return d ? [...new Set(Object.values(mapaCajones(d.def, d.ev)).map(c => c.id))] : []; }
   function escenaMulti() {
     const lista = [];
     instancias.forEach(i => {
       const d = calcCopia(i.mid); if (!d) return;
       const hon = herrOn(), xr = xrayOn(), vv = vetaOn(), ajx = { huecos: false, cantos: false, puertas: true, herrajes: hon, xray: xr, veta: vv, _h: hon ? herrDe(d) : null };
-      let e; if (i.abierta || i.cajAb) { const cjs = new Set(cajonesDe(i)); e = escenaDe(d.def, d.ev, null, new Proxy({}, { get: (_, k) => cjs.has(k) ? k === i.cajAb : !!i.abierta }), ajx); } else if (hon) { const kx = (xr ? "escX" : "escH") + (vv ? "V" : ""); e = d[kx] || (d[kx] = escenaDe(d.def, d.ev, null, {}, ajx)); } else e = d.esc;
+      let e; if (i.abierta || (i.cajAbs && i.cajAbs.length)) { const cjs = new Set(cajonesDe(i)), ab = i.cajAbs || []; e = escenaDe(d.def, d.ev, null, new Proxy({}, { get: (_, k) => cjs.has(k) ? ab.includes(k) : !!i.abierta }), ajx); } else if (hon) { const kx = (xr ? "escX" : "escH") + (vv ? "V" : ""); e = d[kx] || (d[kx] = escenaDe(d.def, d.ev, null, {}, ajx)); } else e = d.esc;
       lista.push({ uid: i.uid, x: i.x, y: i.y, z: i.z, rot: i.rot || 0, esc: e });
     });
     const fj = fijos.filter(f => !f.oculto).map(f => Object.assign({}, f, { sel: f.uid === selFijo, tex: f.texId ? escTex[f.texId] || null : null }));
@@ -8273,7 +8273,7 @@ const Editor = (function () {
       <div><label>Z (fondo)</label><input type="number" step="10" data-ef="z" value="${redond(s.z)}"></div>
       <div><label>Giro (°)</label><input type="number" step="15" data-ef="rot" value="${redond(s.rot || 0)}"></div></div>
       <div class="es-grid" style="grid-template-columns:1fr 3fr"><div><label>Cantidad</label><input type="number" min="1" step="1" data-ef="cant" value="${cant(s)}"></div><div class="nota" style="align-self:end;margin:0">Cantidad de unidades de este módulo (sin dibujar copias). Se ve y edita también en el CONSOLIDADO.</div></div>
-      <label class="ck"><input type="checkbox" data-ef="abierta" ${s.abierta ? "checked" : ""}> Puertas abiertas (O: abre los cajones de a uno)</label>
+      <label class="ck"><input type="checkbox" data-ef="abierta" ${s.abierta ? "checked" : ""}> Puertas abiertas (O: abre los cajones uno por uno, sin cerrar los anteriores)</label>
       <div class="es-dist">${calcCopia(s.mid) ? calcDistancias(s).map(d => `<div><span>${esc(d.lado)}</span><b>${d.gap === null ? "—" : fmt(d.gap) + " mm"}</b><small>${esc(d.ref)}</small></div>`).join("") : ""}</div>
       ${cajonesDe(s).length ? '<button class="btn" type="button" data-ea="puertas">Abrir puertas / siguiente cajón (O)</button>' : ""}
       <button class="btn" type="button" data-ea="dist">Cambiar distancias (P)</button>
@@ -8598,7 +8598,10 @@ const Editor = (function () {
     if (a === "puertas") {   // puertas + cajones de a uno: cada pulsación abre el siguiente cajón; al terminar todo se cierra
       const cj = cajonesDe(i);
       if (!cj.length) i.abierta = !i.abierta;
-      else { const k = cj.indexOf(i.cajAb); if (k < 0 && !i.abierta) { i.abierta = true; i.cajAb = cj[0]; } else if (k >= 0 && k < cj.length - 1) i.cajAb = cj[k + 1]; else { i.abierta = false; i.cajAb = null; } }
+      else { const ab = i.cajAbs || [], sig = cj.find(c => !ab.includes(c));   // cada pulsación abre el siguiente cajón sin cerrar los demás
+        if (!i.abierta) { i.abierta = true; i.cajAbs = [cj[0]]; }
+        else if (sig) i.cajAbs = [...ab, sig];
+        else { i.abierta = false; i.cajAbs = []; } }
       refrescarEscena(); return;
     }
     if (a === "dist") { abrirDist(i); return; }   // abrir/cerrar puertas es solo de vista: también en escenas finales
@@ -8637,7 +8640,8 @@ const Editor = (function () {
     }
     if (!uid) return; selInst(uid);
     const i = instancias.find(q => q.uid === uid); if (!i) return;
-    const items = [["izq", "Girar 90° ⟲"], ["der", "Girar 90° ⟳"], ["dup", "Duplicar"], ["puertas", cajonesDe(i).length ? (i.cajAb && cajonesDe(i).indexOf(i.cajAb) === cajonesDe(i).length - 1 ? "Cerrar puertas y cajón" : i.abierta ? "Abrir siguiente cajón" : "Abrir puertas y cajón 1") : i.abierta ? "Cerrar puertas" : "Abrir puertas"], ["edit", "Editar este módulo"], ["del", "Quitar de la escena"]];
+    const cjI = cajonesDe(i), abI = i.cajAbs || [], todosAb = cjI.length > 0 && cjI.every(c => abI.includes(c));
+    const items = [["izq", "Girar 90° ⟲"], ["der", "Girar 90° ⟳"], ["dup", "Duplicar"], ["puertas", cjI.length ? (i.abierta && todosAb ? "Cerrar puertas y cajones" : i.abierta ? "Abrir otro cajón" : "Abrir puertas y cajón 1") : i.abierta ? "Cerrar puertas" : "Abrir puertas"], ["edit", "Editar este módulo"], ["del", "Quitar de la escena"]];
     const d = document.createElement("div"); d.id = "ed-ctx"; d.className = "ed-ctx";
     d.innerHTML = items.map(([a, t]) => `<div data-a="${a}">${esc(t)}</div>`).join("");
     d.style.left = Math.min(x, innerWidth - 230) + "px"; d.style.top = Math.min(y, innerHeight - 240) + "px";
@@ -8864,7 +8868,7 @@ const Editor = (function () {
     }
     else if (l === "o") {
       const t = objetivoTecla(); if (!t || t.tipo !== "inst") return emsg("Pon el cursor sobre un módulo y pulsa O para abrir o cerrar sus puertas.", true);
-      ev.preventDefault(); accionEsc("puertas", t.obj.uid); { const cj = cajonesDe(t.obj), k = cj.indexOf(t.obj.cajAb); emsg(!t.obj.abierta ? "Puertas y cajones cerrados" : cj.length ? `Puertas abiertas · cajón ${k + 1} de ${cj.length} abierto (O para el siguiente)` : "Puertas abiertas (O para cerrarlas)"); }
+      ev.preventDefault(); accionEsc("puertas", t.obj.uid); { const cj = cajonesDe(t.obj), n = (t.obj.cajAbs || []).length; emsg(!t.obj.abierta ? "Puertas y cajones cerrados" : cj.length ? `Puertas abiertas · ${n} de ${cj.length} cajones abiertos (O abre otro)` : "Puertas abiertas (O para cerrarlas)"); }
     }
     else if (k === "Enter" && !(tg && /^(BUTTON|A)$/.test(tg.tagName))) {
       const t = objetivoTecla(); if (!t || t.tipo !== "inst") return;
@@ -9772,7 +9776,7 @@ const Editor = (function () {
     $("es-edit").addEventListener("click", e => { const b = e.target.closest("[data-ea]"); if (b) accionEsc(b.dataset.ea); });
     $("es-edit").addEventListener("change", e => {
       const k = e.target.dataset.ef, i = instancias.find(x => x.uid === selUid); if (!k || !i || ro()) return;
-      if (k === "abierta") { i.abierta = e.target.checked; if (!i.abierta) i.cajAb = null; } else if (k === "cant") i.cant = Math.max(1, Math.round(Number(e.target.value)) || 1); else i[k] = Number(e.target.value) || 0;
+      if (k === "abierta") { i.abierta = e.target.checked; if (!i.abierta) i.cajAbs = []; } else if (k === "cant") i.cant = Math.max(1, Math.round(Number(e.target.value)) || 1); else i[k] = Number(e.target.value) || 0;
       refrescarEscena();
     });
   }
@@ -9838,7 +9842,7 @@ const Editor = (function () {
     const i = { uid: nuevoUid(), mid, nombre: nombre || def.nombre || "Módulo", cant: Math.max(1, Math.round(Number(def.cantidad)) || 1), x: cs.length ? Math.max(...cs.map(c => c.maxx)) + 20 : 0, y: y0, z: cs.length ? Math.min(...cs.map(c => c.minz)) : 0, rot: 0, abierta: false };
     instancias.push(i); selUid = i.uid; refrescarEscena(); emsg("Módulo agregado desde Despiece ✓"); return true;
   }
-  return { activar, abrirEscenaProyecto, asegurarCat, invalidarCat: () => { catViejo = true; }, catalogo: () => cat, abrirDefEditor, agregarDefEscena, escenaActiva: () => !!escId, _instancias: () => instancias.map(i => ({ abierta: i.abierta, cajAb: i.cajAb, nombre: i.nombre, mid: i.mid, def: copias[i.mid] && copias[i.mid].def })), seleccionar, menu, refrescarVisor, agregarCota, borrarCota, borrarCotas, accionRecorrido: (a, uid) => { if (a === "editar" && window.Visor3D) window.Visor3D.salirCaminar(); accionEsc(a === "editar" ? "edit" : "puertas", uid); }, info: t => { $("ed-info").textContent = t; },
+  return { activar, abrirEscenaProyecto, asegurarCat, invalidarCat: () => { catViejo = true; }, catalogo: () => cat, abrirDefEditor, agregarDefEscena, escenaActiva: () => !!escId, _instancias: () => instancias.map(i => ({ abierta: i.abierta, cajAbs: i.cajAbs, nombre: i.nombre, mid: i.mid, def: copias[i.mid] && copias[i.mid].def })), seleccionar, menu, refrescarVisor, agregarCota, borrarCota, borrarCotas, accionRecorrido: (a, uid) => { if (a === "editar" && window.Visor3D) window.Visor3D.salirCaminar(); accionEsc(a === "editar" ? "edit" : "puertas", uid); }, info: t => { $("ed-info").textContent = t; },
     _datos: () => datosDespiece(), _pres: d => calcPres(d), _estado: () => ({ mod, ev, sel, abiertas, items: escena().items }) };
 })();
 
