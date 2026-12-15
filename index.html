@@ -8283,6 +8283,11 @@ const Editor = (function () {
       <button class="btn" type="button" data-ea="edit">Editar módulo</button><button class="btn" type="button" data-ea="del" style="color:#b3261e">Quitar</button></div>`;
   }
   function selInst(uid) { selUid = uid || null; if (uid) selFijo = null; refrescarEscena(); }
+  // al pasar el mouse por una pieza queda seleccionada, sin clic; no crea entradas de deshacer ni guarda
+  function selAlPasar(inst, fijo) {
+    if (modoEsc) { if (fijo) { if (selFijo === fijo) return; selFijo = fijo; selUid = null; } else { const id = inst && inst.uid; if (!id || id === selUid) return; selUid = id; selFijo = null; } pintarEsc(); pintarEstado(); if (window.Visor3D) window.Visor3D.dibujar(escenaMulti()); }
+    else { if (fijo || !inst) return; const id = inst && inst.id; if (!id || id === sel) return; sel = id; pintarArbol(); pintarProps(); refrescarVisor(); }
+  }
   function selFij(uid) { selFijo = uid || null; if (uid) selUid = null; refrescarEscena(); }
   // ---------- almacenamiento local de respaldo + sincronización con Supabase ----------
   const LDB = (() => {
@@ -9842,7 +9847,7 @@ const Editor = (function () {
     const i = { uid: nuevoUid(), mid, nombre: nombre || def.nombre || "Módulo", cant: Math.max(1, Math.round(Number(def.cantidad)) || 1), x: cs.length ? Math.max(...cs.map(c => c.maxx)) + 20 : 0, y: y0, z: cs.length ? Math.min(...cs.map(c => c.minz)) : 0, rot: 0, abierta: false };
     instancias.push(i); selUid = i.uid; refrescarEscena(); emsg("Módulo agregado desde Despiece ✓"); return true;
   }
-  return { activar, abrirEscenaProyecto, asegurarCat, invalidarCat: () => { catViejo = true; }, catalogo: () => cat, abrirDefEditor, agregarDefEscena, escenaActiva: () => !!escId, _instancias: () => instancias.map(i => ({ abierta: i.abierta, cajAbs: i.cajAbs, nombre: i.nombre, mid: i.mid, def: copias[i.mid] && copias[i.mid].def })), seleccionar, menu, refrescarVisor, agregarCota, borrarCota, borrarCotas, accionRecorrido: (a, uid) => { if (a === "editar" && window.Visor3D) window.Visor3D.salirCaminar(); accionEsc(a === "editar" ? "edit" : "puertas", uid); }, info: t => { $("ed-info").textContent = t; },
+  return { selAlPasar, activar, abrirEscenaProyecto, asegurarCat, invalidarCat: () => { catViejo = true; }, catalogo: () => cat, abrirDefEditor, agregarDefEscena, escenaActiva: () => !!escId, _instancias: () => instancias.map(i => ({ abierta: i.abierta, cajAbs: i.cajAbs, nombre: i.nombre, mid: i.mid, def: copias[i.mid] && copias[i.mid].def })), seleccionar, menu, refrescarVisor, agregarCota, borrarCota, borrarCotas, accionRecorrido: (a, uid) => { if (a === "editar" && window.Visor3D) window.Visor3D.salirCaminar(); accionEsc(a === "editar" ? "edit" : "puertas", uid); }, info: t => { $("ed-info").textContent = t; },
     _datos: () => datosDespiece(), _pres: d => calcPres(d), _estado: () => ({ mod, ev, sel, abiertas, items: escena().items }) };
 })();
 
@@ -11232,6 +11237,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     if (dibCb) { if (dibMove) dibMove(pt0, e); return; }
     const u = golpe(e); hoverU = u || null; const id = u ? u.id : null; if (id === hover) return; hover = id; ponerFlecha(u);
     if (!window.Editor) return;
+    if (u && e.buttons === 0 && window.Editor.selAlPasar) window.Editor.selAlPasar(u.inst, u.fijo);   // seleccionar sin clic
     if (u) { const it = u.it, f = n => Number.isInteger(n) ? n : n.toFixed(1); window.Editor.info(`${it.nombre}${it.codigo ? " [" + it.codigo + "]" : ""}: ${f(it.l)} × ${f(it.h)} × ${f(it.p)} mm` + (it.sinVeta ? " · material SIN veta" : it.veta ? ` · veta ${{ x: "horizontal, sentido ancho", y: "vertical", z: "en profundidad" }[it.vetaW || it.veta]}` : "")); }
     else window.Editor.info("Arrastra para rotar · rueda para acercar · clic derecho y arrastrar para mover · clic en una pieza para seleccionarla.");
   });
