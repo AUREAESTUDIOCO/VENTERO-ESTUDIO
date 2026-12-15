@@ -2043,6 +2043,7 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
           <label style="margin:0">Hoja PDF</label><select id="co-hoja" style="width:auto"></select>
           <button class="btn primary" type="button" id="co-xlsx" title="Excel con: resumen, corte por material (con Nº de pieza), listado de módulos, cantos y herrajes">Exportar Excel</button>
           <button class="btn primary" type="button" id="co-pdf" title="PDF con corte por material, listado de módulos, cantos y herrajes">Exportar PDF</button>
+          <button class="btn primary" type="button" id="co-pdfmod" title="Un PDF por cada módulo de la escena, con su corte, cantos y herrajes">PDF por módulo</button>
           <label style="margin:0">Etiquetas</label><select id="co-etq" style="width:auto"></select>
           <button class="btn primary" type="button" id="co-optpdf" title="PDF con el plano de cada lámina: dónde va cada pieza numerada">Plano de corte (PDF)</button>
           <button class="btn primary" type="button" id="co-etqb" title="Una etiqueta por pieza con su número único, para pegar al cortar">Etiquetas (PDF)</button>
@@ -9608,6 +9609,28 @@ const Editor = (function () {
     if (tokens.size !== pieces.length) throw new Error("Supabase no devolvió todas las fichas de producción.");
     return tokens.size;
   }
+  // Un PDF por cada módulo de la escena (mismo formato que el consolidado, pero solo con las piezas de ese módulo)
+  async function exportarPdfPorModulo() {
+    const msgc = (t, mal) => { const m = $("co-msg"); m.textContent = t; m.className = "nota " + (mal ? "mal" : "bien"); };
+    if (!instancias.length) return msgc("La escena no tiene módulos.", true);
+    if (soloLectura) return msgc("Escena final (solo lectura): reábrela para editar y exportar por módulo.", true);
+    const grupos = gruposCons(), todas = instancias, hoja = $("co-hoja").value;
+    const pp = DespEscena.nombreArchivo((escProy && escProy.numero || "") + "_" + (escNombre || "escena")), fecha = new Date().toISOString().slice(0, 10);
+    let hechos = 0; const omitidos = [];
+    try {
+      for (let gi = 0; gi < grupos.length; gi++) {
+        const g = grupos[gi]; instancias = g;
+        const d = datosDespiece();
+        if (!d.materiales.length) { omitidos.push(g[0].nombre); continue; }
+        const nom = DespEscena.nombreArchivo(g[0].nombre);
+        DespEscena.descargar(DespEscena.pdf(d, hoja), "Consolidado_" + pp + "_" + nom + "_" + (gi + 1) + "_" + fecha + ".pdf", "application/pdf");
+        hechos++;
+        await new Promise(r => setTimeout(r, 450));   // el navegador necesita un respiro entre descargas
+      }
+    } catch (err) { msgc("No se pudo exportar por módulo: " + err.message, true); return; }
+    finally { instancias = todas; }
+    msgc(`${hechos} PDF generado(s), uno por módulo.` + (omitidos.length ? " Sin piezas (no exportados): " + omitidos.join(", ") : ""), !hechos);
+  }
   async function exportarDespiece(tipo) {
     const msgc = (t, mal) => { const m = $("co-msg"); m.textContent = t; m.className = "nota " + (mal ? "mal" : "bien"); };
     if (!instancias.length) return msgc("La escena no tiene módulos.", true);
@@ -9683,6 +9706,7 @@ const Editor = (function () {
     $("es-opt").addEventListener("click", () => { abrirCons(); consTab = "opt"; pintarCons(); });
     $("co-xlsx").addEventListener("click", () => exportarDespiece("xlsx"));
     $("co-pdf").addEventListener("click", () => exportarDespiece("pdf"));
+    $("co-pdfmod").addEventListener("click", () => exportarPdfPorModulo());
     $("co-etqb").addEventListener("click", () => exportarDespiece("etq"));
     $("co-p-pres").addEventListener("change", presCambio);
     $("co-p-pres").addEventListener("click", e => { const q = e.target.closest("[data-pimg-del]"); if (q) { e.preventDefault(); if (!soloLectura) { delete presCfg().img[q.dataset.pimgDel]; if (q.dataset.pimgDel === "firma") { try { localStorage.removeItem("modulum_firma"); } catch (x) {} } programarGuardado(); pintarCons(); } return; } const b = e.target.closest("[data-prespdf]"); if (b) exportarDespiece(b.dataset.prespdf === "cliente" ? "cot" : "costos"); });
