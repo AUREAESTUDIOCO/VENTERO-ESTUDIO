@@ -1475,11 +1475,28 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
   .pv-card { border:1px solid var(--line); padding:8px; display:flex; flex-direction:column; gap:6px; background:#fff; }
   .pv-img { background:#fafafa; border:1px solid #eee; }
   .pv-img svg { display:block; }
+  .pv-foto { display:block; width:100%; height:auto; }
   .pv-vacio { height:112px; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--muted); }
   .pv-nom { font-size:12px; font-weight:600; line-height:1.3; }
   .pv-med { font-size:11px; color:var(--muted); }
   .pv-card .btn { align-self:flex-start; }
 </style>
+<style>
+  .em-wrap { display:grid; grid-template-columns:200px minmax(0,1fr); gap:14px; align-items:start; }
+  .em-izq { border-right:1px solid var(--line); padding-right:10px; max-height:62vh; overflow:auto; }
+  .em-tit { font-size:10px; letter-spacing:.14em; color:var(--muted); padding:4px 8px 8px; }
+  .em-fam { display:flex; justify-content:space-between; gap:8px; padding:7px 8px; font-size:12px; cursor:pointer; border-left:2px solid transparent; }
+  .em-fam:hover { background:#f3f3f3; }
+  .em-fam.on { background:#111; color:#fff; border-left-color:#111; }
+  .em-fam small { opacity:.6; }
+  .em-der { min-width:0; max-height:62vh; overflow:auto; }
+  .pv-grid { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); padding:0; }
+  button.pv-card { text-align:left; font:inherit; color:inherit; cursor:pointer; background:#fff; padding:6px; }
+  button.pv-card:hover { border-color:#111; }
+  button.pv-card .btn { display:none; }
+  @media (max-width:640px) { .em-wrap { grid-template-columns:1fr; } .em-izq { border-right:0; border-bottom:1px solid var(--line); padding:0 0 8px; max-height:none; } .em-der { max-height:none; } }
+</style>
+
 <meta name="application-name" content="MODULUM" />
 <meta name="apple-mobile-web-app-title" content="MODULUM" />
 <meta name="description" content="Sistema de diseño modular, cotizaciones y escenas MODULUM." />
@@ -1823,12 +1840,12 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
         <div class="ed-pie"><label class="btn" style="margin:0;cursor:pointer">Importar .json<input type="file" id="el-imp" accept=".json,application/json" style="display:none"></label><button class="btn" type="button" data-cerrar>Cerrar</button></div>
       </div></div>
 
-      <div class="ed-modal hidden" id="mo-escmod"><div class="ed-mp" style="width:min(820px,96vw)">
+      <div class="ed-modal hidden" id="mo-escmod"><div class="ed-mp" style="width:min(1040px,96vw)">
         <div class="ed-mh"><b>Cargar módulos a la escena</b><button type="button" data-cerrar>✕</button></div>
         <div class="ed-mb">
           <div class="ed-fila"><div><label>Buscar</label><input id="em-buscar" placeholder="Nombre del módulo" autocomplete="off"></div><div style="flex:0 0 90px"><label>Cantidad</label><input id="em-cant" type="number" min="1" max="50" value="1"></div></div>
-          <p class="nota">Pulsa <b>Agregar</b> las veces que quieras: cada módulo se coloca al lado del anterior y luego lo mueves y giras. Cierra la ventana cuando termines.</p>
-          <div id="em-mods"></div>
+          <p class="nota">Haz clic en un módulo para agregarlo, las veces que quieras: cada uno se coloca al lado del anterior y luego lo mueves y giras. Cierra la ventana cuando termines.</p>
+          <div class="em-wrap"><aside class="em-izq"><div id="em-arbol"></div></aside><section class="em-der"><div id="em-cuenta" class="nota" style="margin:0 0 8px"></div><div id="em-mods"></div></section></div>
         </div></div></div>
 
       <div class="ed-modal hidden" id="mo-escmat"><div class="ed-mp" style="width:min(720px,96vw)">
@@ -8632,21 +8649,31 @@ const Editor = (function () {
     const { data } = await db.from("modulos").select("id,definicion").in("id", pend);
     (data || []).forEach(r => {
       const mid = "pv" + r.id;
-      try { copias[mid] = { origenId: r.id, def: cp(r.definicion) }; const d = calcCopia(mid), rr = d && d.ev[d.def.raiz.id]; prevCache[r.id] = rr ? { l: rr.l, h: rr.h, p: rr.p } : { l: 0, h: 0, p: 0 }; }
+      try { copias[mid] = { origenId: r.id, def: cp(r.definicion) }; const d = calcCopia(mid), rr = d && d.ev[d.def.raiz.id]; let img = null;
+        if (rr && window.Visor3D && window.Visor3D.miniatura) { try { const ajx = { huecos: false, cantos: false, puertas: true, herrajes: false, xray: false, veta: false, _h: null }; img = window.Visor3D.miniatura(escenaDe(d.def, d.ev, null, new Proxy({}, { get: () => false }), ajx)); } catch (e2) { img = null; } }
+        prevCache[r.id] = rr ? { l: rr.l, h: rr.h, p: rr.p, img } : { l: 0, h: 0, p: 0, img: null }; }
       catch (e) { prevCache[r.id] = { l: 0, h: 0, p: 0 }; }
       delete copias[mid]; delete escDefs[mid];
     });
     pend.forEach(id => { if (!prevCache[id]) prevCache[id] = { l: 0, h: 0, p: 0 }; });
     return true;
   }
+  let emFam = "todas";   // familia seleccionada en el árbol de Cargar módulos
   function pintarEscMods() {
     const q = ($("em-buscar").value || "").toLowerCase();
-    const l = guardados.filter(g => !q || (g.nombre || "").toLowerCase().includes(q));
-    if (!l.length) { $("em-mods").innerHTML = `<p class="nota">No hay módulos guardados con ese nombre. Créalos en Módulos base.</p>`; return; }
+    const todos = guardados.filter(g => !q || (g.nombre || "").toLowerCase().includes(q));
     const esSin = g => !familias.some(f => f.id === g.familia_id);
-    const tarjeta = g => { const p = prevCache[g.id]; return `<div class="pv-card"><div class="pv-img">${p ? svgPrev(p) : `<div class="pv-vacio">cargando…</div>`}</div><div class="pv-nom">${esc(g.nombre)}</div><div class="pv-med">${p && p.l ? `${Math.round(p.l)} × ${Math.round(p.h)} × ${Math.round(p.p)} mm` : "—"}</div><button class="btn primary sm" type="button" data-agregar="${g.id}">Agregar</button></div>`; };
-    const grupos = familias.map(f => [f.nombre, l.filter(g => g.familia_id === f.id)]).concat([["Sin familia", l.filter(esSin)]]);
-    $("em-mods").innerHTML = grupos.filter(([, it]) => it.length).map(([nom, it]) => `<details class="pv-fam" open><summary><b>${esc(nom)}</b> <small>${it.length} módulo${it.length === 1 ? "" : "s"}</small></summary><div class="pv-grid">${it.map(tarjeta).join("")}</div></details>`).join("");
+    const del = g => emFam === "todas" ? true : emFam === "sin" ? esSin(g) : g.familia_id === emFam;
+    const l = todos.filter(del);
+    const fila = (k, nom, n) => `<div class="em-fam ${emFam === k ? "on" : ""}" data-fam="${k}"><span>${esc(nom)}</span><small>${n}</small></div>`;
+    const filas = [fila("todas", "Todas las familias", todos.length)]
+      .concat(familias.map(f => [f.id, f.nombre, todos.filter(g => g.familia_id === f.id).length]).filter(([, , n]) => n > 0).map(([id, nom, n]) => fila(id, nom, n)))
+      .concat(todos.some(esSin) ? [fila("sin", "Sin familia", todos.filter(esSin).length)] : []);
+    $("em-arbol").innerHTML = `<div class="em-tit">FAMILIAS</div>` + filas.join("");
+    $("em-cuenta").textContent = `${l.length} resultado${l.length === 1 ? "" : "s"}`;
+    if (!l.length) { $("em-mods").innerHTML = `<p class="nota">No hay módulos en esta familia${q ? " con ese nombre" : ""}. Créalos en Módulos base.</p>`; return; }
+    const tarjeta = g => { const p = prevCache[g.id]; return `<button type="button" class="pv-card" data-agregar="${g.id}" title="Agregar a la escena"><div class="pv-img">${p && p.img ? `<img class="pv-foto" alt="" src="${p.img}">` : p ? svgPrev(p) : `<div class="pv-vacio">cargando…</div>`}</div><div class="pv-nom">${esc(g.nombre)}</div><div class="pv-med">${p && p.l ? `${Math.round(p.l)} × ${Math.round(p.h)} × ${Math.round(p.p)} mm` : "—"}</div></button>`; };
+    $("em-mods").innerHTML = `<div class="pv-grid">${l.map(tarjeta).join("")}</div>`;
     cargarPrevias(l).then(hubo => { if (hubo) pintarEscMods(); }).catch(() => {});
   }
   // ---------- editar la copia de un módulo dentro de la escena ----------
@@ -9819,6 +9846,7 @@ const Editor = (function () {
     $("el-imp").addEventListener("change", async e => { if (e.target.files[0]) await importarEscena(e.target.files[0]); e.target.value = ""; });
     $("es-add").addEventListener("click", async () => { if (ro()) return; if (!guardados.length) await listarGuardados(); $("em-buscar").value = ""; pintarEscMods(); $("mo-escmod").classList.remove("hidden"); });
     $("em-buscar").addEventListener("input", pintarEscMods);
+    $("em-arbol").addEventListener("click", e => { const f = e.target.closest("[data-fam]"); if (f) { emFam = f.dataset.fam; pintarEscMods(); } });
     $("em-mods").addEventListener("click", async e => { const b = e.target.closest("[data-agregar]"); if (b) await agregarInstancia(b.dataset.agregar, Math.max(1, Math.min(50, Number($("em-cant").value) || 1))); });
     // el diskette de la escena: guardar la escena o guardar un módulo de la escena como módulo base (plantilla)
     const mG = document.createElement("div"); mG.id = "es-gmenu"; mG.className = "hidden"; document.body.appendChild(mG);
@@ -11316,6 +11344,26 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   redimensionar();
 
   msgEl.remove();
+  // foto del módulo: se dibuja fuera de pantalla con el mismo constructor 3D de la escena y se devuelve como imagen PNG
+  function miniatura(esc) {
+    const W = 360, H = 260, cv = document.createElement("canvas");
+    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.setClearColor(0xf4f6f8, 1);
+    const sc = new THREE.Scene(); sc.add(new THREE.AmbientLight(0xffffff, 1.25)); const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(700, 1000, 900); sc.add(dl);
+    const g = new THREE.Group(); sc.add(g);
+    const nPicks = picks.length, nHue = picksHueco.length; let c = null, url = null;
+    try {
+      c = construir(esc, g, "", false, null);
+      if (c) {
+        const cx = (c.minx + c.maxx) / 2, cy = (c.miny + c.maxy) / 2, cz = (c.minz + c.maxz) / 2, size = Math.max(c.maxx - c.minx, c.maxy - c.miny, c.maxz - c.minz, 1);
+        const cam = new THREE.PerspectiveCamera(30, W / H, 1, 50000), dist = size * 2.1;
+        cam.position.set(cx + dist * 0.62, cy + dist * 0.42, cz + dist * 0.9); cam.lookAt(cx, cy, cz);
+        r.render(sc, cam); url = cv.toDataURL("image/png");
+      }
+    } catch (e) { url = null; }
+    picks.length = nPicks; picksHueco.length = nHue;
+    g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach(m => { if (m.map) m.map.dispose(); m.dispose(); }); });
+    r.dispose(); return url;
+  }
   // vista previa del modelo de herraje en la ventana «Modelos 3D»: tablero de referencia de 18 mm + ejes X (rojo), Y (verde), Z (azul, sale de la pieza)
   function previaModelo(cv) {
     const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); r.setClearColor(0xf4f6f8); r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -11335,7 +11383,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       }, pintar, dispose() { ctl.dispose(); r.dispose(); }
     };
   }
-  window.Visor3D = { previaModelo, caminar: walkEntrar, salirCaminar: walkSalir, teclasCamara: b => { teclasEsc = !!b; if (!b) { abajo.clear(); walkSalir(); } }, enfocar, desplazar, resaltar, distancias: l => { segs = l || []; try { pintarDist(); } catch (x) {} }, dibujar, dibujo, previa, mover, mmPorPx, hover: () => hoverU, ultimoPt: () => ultimoPt, vista, encuadrar, redimensionar, zoomPor, zoomPct, pct, reencuadrar: () => vista(vistaNom), _caja: () => ultimaEscena && ultimaEscena._caja, _cam: () => ({ p: camera.position, t: controls.target, fov: camera.fov, asp: camera.aspect }) };
+  window.Visor3D = { previaModelo, miniatura, caminar: walkEntrar, salirCaminar: walkSalir, teclasCamara: b => { teclasEsc = !!b; if (!b) { abajo.clear(); walkSalir(); } }, enfocar, desplazar, resaltar, distancias: l => { segs = l || []; try { pintarDist(); } catch (x) {} }, dibujar, dibujo, previa, mover, mmPorPx, hover: () => hoverU, ultimoPt: () => ultimoPt, vista, encuadrar, redimensionar, zoomPor, zoomPct, pct, reencuadrar: () => vista(vistaNom), _caja: () => ultimaEscena && ultimaEscena._caja, _cam: () => ({ p: camera.position, t: controls.target, fov: camera.fov, asp: camera.aspect }) };
   if (window.Editor) window.Editor.refrescarVisor();
 })().catch(e => { const m = document.getElementById("ed-3d-msg"); if (m) m.textContent = "No se pudo cargar la vista 3D. Necesita conexión a internet la primera vez. (" + e.message + ")"; });
 
