@@ -1,0 +1,25 @@
+{
+  "name": "MODULUM",
+  "short_name": "MODULUM",
+  "description": "Gestión de proyectos, cotizaciones, catálogo y escenas modulares.",
+  "start_url": "./MODULUM_v7.23.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
