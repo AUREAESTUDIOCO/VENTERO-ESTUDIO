@@ -315,6 +315,7 @@ header h1.marca { display:flex; align-items:center; gap:14px; margin:0; color:#f
 header h1.marca img.logo-empresa { height:138px; width:auto; display:block; margin:18px 0 16px; }
 body:not(.ed-activo) #app:not(.hidden) header h1.marca:has(img.logo-empresa) { height:auto !important; padding:0; margin:0; width:100%; justify-content:center; }
 @media (max-width: 700px) { header h1.marca img.logo-empresa { height:72px; } }
+body.ed-activo header h1.marca img.logo-empresa { height:44px; margin:4px 0; }
 .mono { height:20px; width:auto; display:block; }
 header nav button { color:#b9b9b9; background:none; border:0; border-bottom:2px solid transparent; border-radius:0; font-size:12px; letter-spacing:.16em; text-transform:uppercase; padding:8px 12px; }
 header nav button:hover { color:#fff; border-color:#6b6b6b; background:none; }
@@ -477,7 +478,9 @@ header nav #hdr-esc { margin-left:0; }
 header nav #hdr-esc-info { display:flex; align-items:center; gap:8px; margin-left:auto; margin-right:10px; min-width:0; }
 header nav #hdr-esc-info .ed-tag { background:transparent; color:#a6a6a6; border:1px solid #2f2f2f; font-size:10px; letter-spacing:.1em; text-transform:uppercase; padding:3px 7px; white-space:nowrap; max-width:230px; overflow:hidden; text-overflow:ellipsis; }
 header nav #hdr-esc-info #es-nombre { background:transparent; color:#fff; border:0; border-bottom:1px solid #2f2f2f; border-radius:0; width:150px; max-width:18vw; padding:3px 4px; }
-header #ed-esc-bar { display:none !important; position:absolute; top:100%; right:24px; z-index:60; margin:0; padding:10px 14px !important; background:#141414 !important; border:1px solid #2f2f2f !important; box-shadow:0 10px 30px rgba(0,0,0,.45); max-width:96vw; overflow-x:auto; flex:none; }
+header #ed-esc-bar { display:none !important; position:absolute; top:100%; right:24px; z-index:60; margin:0; padding:14px 16px !important; background:#141414 !important; border:1px solid #2f2f2f !important; box-shadow:0 10px 30px rgba(0,0,0,.45); max-width:96vw; overflow:visible; flex:none; }
+header #ed-esc-bar .es-pn { overflow:visible; flex-wrap:wrap; padding:2px 0; row-gap:8px; }
+header #ed-esc-bar .es-pn .btn { line-height:1.2; min-height:30px; }
 header #ed-esc-bar.abierto:not(.hidden) { display:flex !important; }
 body:has(#ed-esc-bar.hidden) #es-msg { display:none; }
 #es-msg { position:fixed; left:12px; bottom:12px; z-index:30; max-width:min(380px,calc(100vw - 24px)); overflow:hidden; padding:4px 8px; border:1px solid rgba(255,255,255,.2); background:rgba(10,10,10,.72); color:#d8d8d8 !important; font-size:9px; line-height:1.25; text-overflow:ellipsis; white-space:nowrap; opacity:.72; pointer-events:none; }
