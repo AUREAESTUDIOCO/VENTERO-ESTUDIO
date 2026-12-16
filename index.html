@@ -2048,6 +2048,10 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
           <button class="btn" type="button" data-pdfsec="lmod" title="Solo listado de módulos (piezas, herrajes, mecanizados)">PDF listado de módulos</button>
           <button class="btn" type="button" data-pdfsec="cantos" title="Solo cantos con metros lineales">PDF cantos</button>
           <button class="btn" type="button" data-pdfsec="opt" title="Plano de corte: dónde va cada pieza en cada lámina">PDF optimización de corte</button>
+          <button class="btn" type="button" data-pdfsec="perf" title="Solo perfiles: barras a comprar y cortes">PDF perfiles</button>
+          <button class="btn" type="button" data-pdfsec="mes" title="Solo mesones: cortes y planchas">PDF mesones</button>
+          <button class="btn" type="button" data-pdfsec="mec" title="Plano de mecanizados: taladros, tarugos y bisagras por pieza">PDF mecanizados</button>
+          <button class="btn primary" type="button" id="co-ensam" title="Una página por módulo: imagen 3D, piezas y pasos de ensamble">Plano de ensamble (PDF)</button>
           <label style="margin:0">Etiquetas</label><select id="co-etq" style="width:auto"></select>
           <button class="btn primary" type="button" id="co-optpdf" title="PDF con el plano de cada lámina: dónde va cada pieza numerada">Plano de corte (PDF)</button>
           <button class="btn primary" type="button" id="co-etqb" title="Una etiqueta por pieza con su número único, para pegar al cortar">Etiquetas (PDF)</button>
@@ -5959,13 +5963,17 @@ const DespEscena = (function () {
       d.cantos.map(c => [c.codigo, c.desc, fmtn(c.grosor, 2), c.ancho ? fmtn(c.ancho, 0) : "", fmtn(c.ml, 2), c.precio == null ? "" : fmtn(c.precio, 0), c.precio == null ? "" : fmtn(c.valor, 0)]),
       ["TOTAL", "", "", "", fmtn(d.cantos.reduce((a, c) => a + c.ml, 0), 2), "", fmtn(d.cantos.reduce((a, c) => a + (c.valor || 0), 0), 0)]);
     }
-    if (on("corte")) {
+    if (on("perf")) {
     if (d.perfiles && d.perfiles.length) d.perfiles.forEach(p => {
       const pl = p.plan;
       tabla("PERFIL " + p.codigo + " · " + p.nombre, pl.sinBarras ? "AVISO: " + pl.avisos[0] : `${pl.nBarras} barra(s) de ${fmtn(pl.barra.largo, 0)} mm - costo ${fmtn(pl.costo, 0)} - sobrante ${fmtn(pl.desperdicio, 0)} mm (${fmtn(pl.pct, 1)} %)`,
         escalar([{ t: "Largo corte (mm)", w: 90, der: 1 }, { t: "Cant.", w: 40, der: 1 }, { t: "Módulo · pieza", w: 300 }, { t: "Barra / sobrante", w: 260 }]),
         p.cortes.map((c, i) => [fmtn(c.largo, 1), c.cant, c.piezas.join("; "), pl.barras[i] ? "Barra " + (i + 1) + ": " + pl.barras[i].items.map(x => fmtn(x, 0)).join(" + ") + " (sob. " + fmtn(pl.barras[i].sobrante, 0) + ")" : ""]), null);
     });
+    }
+    if (on("mes") && d.mesones && d.mesones.length) {
+      const cMe = escalar([{ t: "Largo (mm)", w: 70, der: 1 }, { t: "Profundidad (mm)", w: 90, der: 1 }, { t: "Espesor (mm)", w: 70, der: 1 }, { t: "Cant.", w: 50, der: 1 }, { t: "Área (m²)", w: 70, der: 1 }, { t: "Módulo · pieza", w: 260 }]);
+      d.mesones.forEach(m => tabla("MESÓN · " + [m.codigo, m.nombre].filter(Boolean).join(" · "), `Área ${fmtn(m.area || 0, 3)} m² + ${fmtn(m.merma || 0, 1)} % de desperdicio = ${fmtn(m.areaM || 0, 3)} m² · ${fmtn(m.ml || 0, 2)} ml` + (m.planchas != null ? ` · ${m.planchas} plancha(s) de ${fmtn(m.largo, 0)} × ${fmtn(m.ancho, 0)} mm` : ""), cMe, m.cortes.map(c => [fmtn(c.largo, 1), fmtn(c.fondo, 1), fmtn(c.esp, 1), c.cant, fmtn(c.largo * c.fondo / 1e6 * c.cant, 3), (c.unida ? "Unido · " : "") + c.piezas.join("; ")]), null));
     }
     if (on("lmod")) {
     // 5) herrajes e insumos (total de la escena)
@@ -5978,6 +5986,7 @@ const DespEscena = (function () {
     if (d.herrajes.length) tabla("HERRAJES E INSUMOS (TOTAL DE LA ESCENA)", null, escalar([{ t: "Tipo", w: 70 }, { t: "Categoría", w: 110 }, { t: "Código", w: 90 }, { t: "Descripción", w: 330 }, { t: "Unidad", w: 50 }, { t: "Cantidad", w: 70, der: 1 }]),
       d.herrajes.map(h => [h.grupo, h.categoria, h.codigo, h.nombre, h.unidad, fmtn(h.cant, 2)]), null);
     }
+    if (!paginas.length) { nueva(); txt(M, y, 10, "No hay datos para esta sección en la escena.", false); }   // PDF válido aunque la sección esté vacía
     // numeración y ensamblado
     const N = paginas.length;
     paginas.forEach((p, i) => { const s = `Pagina ${i + 1} de ${N}`; p.push(`BT /F1 7 Tf ${f2(PW - M - anc(s, 7))} ${f2(M - 14)} Td (${s}) Tj ET`); p.push(`BT /F1 7 Tf ${f2(M)} ${f2(M - 14)} Td (VENTERO ESTUDIO - Interiorismo y carpinteria arquitectonica) Tj ET`); });
@@ -6109,6 +6118,55 @@ const DespEscena = (function () {
   // ---------- PLANO DE MECANIZADOS: una hoja (dos páginas) por pieza distinta, con sus 6 caras acotadas ----------
   // Cara 1 y Cara 2 (largo × ancho), cantos L1, L2 (largo × espesor) y A1, A2 (ancho × espesor).
   // Cotas de ordenadas: X desde el canto A2, Y desde el canto L2, Z (en cantos) desde la Cara 2. Todo en mm.
+  // ---------- plano de ensamble: una página por módulo (imagen 3D, piezas y pasos) ----------
+  function pdfEnsamble(d, hojaNombre, imgs) {
+    const [pw0, ph0] = HOJAS[hojaNombre] || HOJAS.A4, PW = Math.max(pw0, ph0), PH = Math.min(pw0, ph0), M = 34;
+    imgs = imgs || {}; const lista = [], paginas = []; let o = null, y = 0;
+    const txt = (x, yy, tam, s2, neg) => o.push(`BT /${neg ? "F2" : "F1"} ${f2(tam)} Tf ${f2(x)} ${f2(yy)} Td (${pt(s2)}) Tj ET`);
+    const nueva = () => { o = []; paginas.push(o); o.push("0.04 0.04 0.04 rg"); txt(M, PH - M - 6, 12, "VENTERO ESTUDIO · PLANO DE ENSAMBLE", true); o.push("0 g"); txt(M, PH - M - 18, 8, "Escena: " + d.escena + (d.proyecto ? "  ·  Proyecto: " + d.proyecto : ""), false); y = PH - M - 40; };
+    const fmt = (n, dec) => (Math.round(n * Math.pow(10, dec)) / Math.pow(10, dec)).toLocaleString("es-CO", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    const escalar = base => { const tot = base.reduce((a, c) => a + c.w, 0), k = (PW - 2 * M) / tot; return base.map(c => Object.assign({}, c, { w: c.w * k })); };
+    const envolverTxt = (t, n) => { const out = []; let cur = ""; String(t).split(" ").forEach(w => { if ((cur + " " + w).trim().length > n) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim(); }); if (cur) out.push(cur); return out; };
+    d.listaMod.forEach(m => {
+      nueva();
+      const piezasMod = d.materiales.flatMap(mt => mt.filas.filter(f => f.modulo === m.nombre));
+      const mec = (d.mecanizados || []).filter(t => t.modulo === m.nombre);
+      const herr = m.herrajes || [];
+      // título
+      o.push("0.04 0.04 0.04 rg"); txt(M, y, 11, "MÓDULO: " + m.nombre + (m.base ? " (base: " + m.base + ")" : ""), true); o.push("0 g"); y -= 14;
+      txt(M, y, 8, "Cantidad en la escena: " + m.cantidad + "   ·   Piezas: " + piezasMod.length + "   ·   Herrajes e insumos: " + herr.length, false); y -= 18;
+      // imagen 3D a la izquierda
+      const im = imgs[m.nombre]; let yImg = y, hImg = 0;
+      if (im) { const wI = 250, hI = wI * im.h / im.w; lista.push(im); o.push(`q ${f2(wI)} 0 0 ${f2(hI)} ${f2(M)} ${f2(y - hI)} cm /Im${lista.length - 1} Do Q`); hImg = hI; }
+      // pasos a la derecha
+      const xT = im ? M + 270 : M, anchoT = PW - M - xT, nC = Math.floor(anchoT / 4.6);
+      const tieneC = re => piezasMod.some(f => re.test(f.pieza || ""));
+      const cont = t => mec.filter(x => x.tipo === t).length;
+      const pasos = [];
+      pasos.push(`Verifica las ${piezasMod.reduce((a, f) => a + f.unidad, 0)} piezas del módulo contra la tabla de piezas (Nº de pieza, medidas y cantos).`);
+      if (mec.length) pasos.push(`Mecaniza las piezas según el plano de mecanizados: tarugos ${cont("tarugo")}, cazoletas ${cont("cazoleta")}, tornillos ${cont("tornillo")}, ranuras ${cont("ranura")}, vaciados ${cont("fresado")}.`);
+      if (tieneC(/costado/i)) pasos.push("Arma la caja: une los costados con la base y el techo (tarugos o tornillos), en superficie limpia y plana.");
+      pasos.push("Comprueba la escuadra midiendo las dos diagonales: deben ser iguales antes de fijar el fondo.");
+      if (tieneC(/fondo|respaldo/i)) pasos.push("Coloca el fondo en su ranura o a escuadra y fíjalo con clavos o tornillos cada ~150 mm.");
+      if (tieneC(/entrepa|divisor/i)) pasos.push("Coloca los entrepaños y divisores sobre sus tarugos o soportes, a la altura indicada en el plano.");
+      if (herr.length) pasos.push("Monta los herrajes: " + herr.map(h => (h.nombre || "") + " (" + fmt(h.porModulo, 2) + " " + (h.unidad || "ud") + ")").join("; ") + ".");
+      if (tieneC(/puerta|frente|caj/i)) pasos.push("Monta puertas y cajones: ajusta bisagras y correderas y deja una holgura uniforme de 2 mm.");
+      pasos.push("Revisa que el módulo quede a escuadra, nivelado y sin holguras; limpia los cantos y entrega con la etiqueta de sus piezas.");
+      let yy = yImg; o.push("0.04 0.04 0.04 rg"); txt(xT, yy, 9, "PASOS DE ENSAMBLE", true); o.push("0 g"); yy -= 14;
+      pasos.forEach((t, i) => { envolverTxt("" + (i + 1) + ". " + t, nC).forEach((ln, k) => { txt(xT + (k ? 12 : 0), yy, 8, (k ? "   " : "") + ln, false); yy -= 11; }); yy -= 4; });
+      y = Math.min(y - hImg, yy) - 14;
+      // tabla de piezas
+      o.push("0.04 0.04 0.04 rg"); txt(M, y, 9, "PIEZAS DEL MÓDULO (Nº de pieza)", true); o.push("0 g"); y -= 14;
+      const cols = escalar([{ t: "Nº pieza", w: 90 }, { t: "Pieza", w: 220 }, { t: "Código", w: 70 }, { t: "Largo", w: 60, der: 1 }, { t: "Ancho", w: 60, der: 1 }, { t: "Esp.", w: 44, der: 1 }, { t: "Cantos", w: 170 }, { t: "Ud.", w: 40, der: 1 }]);
+      const fila = (cs, opc) => { let x = M; cs.forEach((c, i) => { const v = String(opc[i] ?? ""); txt(c.der ? x + c.w - 4 - anc(v, 7.5, false) : x + 4, y, 7.5, v, false); x += c.w; }); y -= 12; };
+      const encT = () => { o.push("0.9 0.925 0.937 rg " + f2(M) + " " + f2(y - 3) + " " + f2(cols.reduce((a, c) => a + c.w, 0)) + " 12 re f 0 g"); fila(cols, cols.map(c => c.t)); };
+      encT();
+      piezasMod.forEach(f => { if (y < M + 30) { nueva(); encT(); } fila(cols, [f.num, f.pieza, f.codigo || "", fmt(f.largo, 1), fmt(f.ancho, 1), fmt(f.esp, 1), f.cantos || "-", f.unidad]); });
+    });
+    const N = paginas.length;
+    paginas.forEach((p, i) => { const s2 = `Pagina ${i + 1} de ${N}`; p.push(`BT /F1 7 Tf ${f2(PW - M - anc(s2, 7))} ${f2(M - 14)} Td (${s2}) Tj ET`); });
+    return armar(paginas, PW, PH, lista);
+  }
   function pdfMecanizados(d, hojaNombre) {
     const [pw0, ph0] = HOJAS[hojaNombre] || HOJAS.A4, PW = Math.max(pw0, ph0), PH = Math.min(pw0, ph0), M = 30, paginas = [];
     let o = null;
@@ -6618,7 +6676,7 @@ const DespEscena = (function () {
     arch.push({ nombre: "LEEME.txt", datos: te.encode(`MODULUM · VENTERO ESTUDIO\nFormato: ${formato.toUpperCase()}\nOrigen: esquina A2/L2 de la cara; X = largo, Y = ancho; Z0 = cara superior.\nLa Cara 2 viene volteada sobre el eje largo (Y' = ancho - Y).\nNo incluye taladros/fresados en cantos.\n${formato === "gcode" ? "G-code ISO genérico (Fanuc/Mach3): ajusta avances, cambios de herramienta y postprocesador a tu máquina.\n" : "Formato EXPERIMENTAL: valida SIEMPRE en el simulador de la máquina antes de producir." + (formato === "mpr" ? " El MPR solo lleva taladros verticales; vaciados y fresados van en DXF, G-code y CIX." : "") + "\n"}`) });
     return { datos: zip(arch), nombre: base + "_CNC_" + formato.toUpperCase() + ".zip", tipo: "application/zip", avisos, omitidas: grs.omitidas };
   }
-  return { xlsx, pdf, pdfCorte, pdfMecanizados, pdfPresupuesto, pdfEtiquetas, cnc, descargar, nombreArchivo, HOJAS: Object.keys(HOJAS), FORMATOS: Object.keys(FORMATOS) };
+  return { xlsx, pdf, pdfCorte, pdfMecanizados, pdfEnsamble, pdfPresupuesto, pdfEtiquetas, cnc, descargar, nombreArchivo, HOJAS: Object.keys(HOJAS), FORMATOS: Object.keys(FORMATOS) };
 })();
 
 // AUREA · editor de módulos (interfaz). Usa Modulo, Formulas, la variable global db (Supabase) y Visor3D.
@@ -9628,6 +9686,34 @@ const Editor = (function () {
     if (tokens.size !== pieces.length) throw new Error("Supabase no devolvió todas las fichas de producción.");
     return tokens.size;
   }
+  // Imagen 3D de cada módulo (la misma miniatura del selector), convertida a JPEG para el PDF
+  async function imagenesModulos() {
+    const out = {};
+    for (const g of gruposCons()) {
+      try {
+        const dd = calcCopia(g[0].mid); if (!dd || !window.Visor3D || !window.Visor3D.miniatura) continue;
+        const esc = escenaDe(dd.def, dd.ev, null, new Proxy({}, { get: () => false }), { huecos: false, cantos: false, puertas: true, herrajes: false, xray: false, veta: false, _h: null });
+        const url = window.Visor3D.miniatura(esc); if (!url) continue;
+        const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+        const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0);
+        out[g[0].nombre] = { w: im.width, h: im.height, bin: atob(cv.toDataURL("image/jpeg", 0.9).split(",")[1]) };
+      } catch (e) { /* sin imagen para este módulo: el plano sale solo con texto */ }
+    }
+    return out;
+  }
+  async function exportarEnsamble() {
+    const msgc = (t, mal) => { const m = $("co-msg"); m.textContent = t; m.className = "nota " + (mal ? "mal" : "bien"); };
+    if (!instancias.length) return msgc("La escena no tiene módulos.", true);
+    try {
+      const d = datosDespiece(), hoja = $("co-hoja").value;
+      if (!d.listaMod.length) return msgc("No hay módulos para el plano de ensamble.", true);
+      msgc("Generando plano de ensamble…");
+      const imgs = await imagenesModulos();
+      const pp = DespEscena.nombreArchivo((escProy && escProy.numero || "") + "_" + (escNombre || "escena"));
+      DespEscena.descargar(DespEscena.pdfEnsamble(d, hoja, imgs), "PlanoEnsamble_" + pp + "_" + d.fecha.slice(0, 10) + ".pdf", "application/pdf");
+      msgc(`Plano de ensamble generado: ${d.listaMod.length} módulo(s)` + (Object.keys(imgs).length < d.listaMod.length ? ` · ${d.listaMod.length - Object.keys(imgs).length} sin imagen 3D` : "") + ".");
+    } catch (err) { msgc("No se pudo generar el plano de ensamble: " + err.message, true); }
+  }
   // Un PDF por sección: módulos y cantidades · listado de corte · listado de módulos · cantos · optimización de corte
   async function exportarPdfSeccion(sec) {
     const msgc = (t, mal) => { const m = $("co-msg"); m.textContent = t; m.className = "nota " + (mal ? "mal" : "bien"); };
@@ -9636,7 +9722,8 @@ const Editor = (function () {
       const d = datosDespiece(), hoja = $("co-hoja").value;
       if (!d.materiales.length) return msgc("No hay piezas para exportar (revisa los avisos del módulo).", true);
       const pp = DespEscena.nombreArchivo((escProy && escProy.numero || "") + "_" + (escNombre || "escena")), fecha = d.fecha.slice(0, 10);
-      const NOM = { mod: "Modulos_y_cantidades", corte: "Listado_de_corte", lmod: "Listado_de_modulos", cantos: "Cantos", opt: "Optimizacion_de_corte" };
+      const NOM = { mod: "Modulos_y_cantidades", corte: "Listado_de_corte", lmod: "Listado_de_modulos", cantos: "Cantos", opt: "Optimizacion_de_corte", perf: "Perfiles", mes: "Mesones", mec: "Mecanizados" };
+      if (sec === "mec") { if (!(d.mecanizados || []).length) return msgc("No hay mecanizados: activa los herrajes o revisa las reglas.", true); DespEscena.descargar(DespEscena.pdfMecanizados(d, hoja), "PlanoMecanizados_" + pp + "_" + fecha + ".pdf", "application/pdf"); return msgc("PDF generado: plano de mecanizados."); }
       if (sec === "opt") DespEscena.descargar(DespEscena.pdfCorte(d, calcCorte(d), hoja), "Optimizacion_" + pp + "_" + fecha + ".pdf", "application/pdf");
       else DespEscena.descargar(DespEscena.pdf(d, hoja, new Set([sec])), NOM[sec] + "_" + pp + "_" + fecha + ".pdf", "application/pdf");
       msgc("PDF generado: " + NOM[sec].replace(/_/g, " ").toLowerCase() + ".");
@@ -9718,6 +9805,7 @@ const Editor = (function () {
     $("co-xlsx").addEventListener("click", () => exportarDespiece("xlsx"));
     $("co-pdf").addEventListener("click", () => exportarDespiece("pdf"));
     document.querySelectorAll("[data-pdfsec]").forEach(b => b.addEventListener("click", () => exportarPdfSeccion(b.dataset.pdfsec)));
+    $("co-ensam").addEventListener("click", () => exportarEnsamble());
     $("co-etqb").addEventListener("click", () => exportarDespiece("etq"));
     $("co-p-pres").addEventListener("change", presCambio);
     $("co-p-pres").addEventListener("click", e => { const q = e.target.closest("[data-pimg-del]"); if (q) { e.preventDefault(); if (!soloLectura) { delete presCfg().img[q.dataset.pimgDel]; if (q.dataset.pimgDel === "firma") { try { localStorage.removeItem("modulum_firma"); } catch (x) {} } programarGuardado(); pintarCons(); } return; } const b = e.target.closest("[data-prespdf]"); if (b) exportarDespiece(b.dataset.prespdf === "cliente" ? "cot" : "costos"); });
