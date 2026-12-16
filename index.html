@@ -2650,11 +2650,13 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
   // ---------- listado de herrajes e insumos del módulo ----------
   // Une las líneas iguales (mismo artículo del catálogo, o mismo nombre si no hay catálogo).
   function listado(mod, ev) {
-    ev = ev || evaluar(mod); const q = Number(mod.cantidad) || 1, mapa = new Map(), errores = [];
-    recorrer(mod.raiz, n => {
+    ev = ev || evaluar(mod); const q = Number(mod.cantidad) || 1, mapa = new Map(), errores = [], porPieza = [];
+    recorrer(mod.raiz, (n, p) => {
       if (n.tipo !== "herraje") return;
       const r = ev[n.id];
       if (!r || !r.ok) { errores.push({ id: n.id, nombre: n.nombre, error: Object.values(r ? r.errores : {})[0] || "Cantidad inválida" }); return; }
+      // pieza a la que va montado el herraje (padre en el árbol), para asignarlo a un paso del plano de ensamble
+      porPieza.push({ pieza: p && p.tipo === "pieza" ? p.nombre : "", codigo: n.item ? n.item.codigo : "", nombre: n.item ? n.item.nombre : n.nombre, unidad: n.item && n.item.unidad || "und", cant: r.cant });
       const clave = n.grupo + "|" + n.categoria + "|" + (n.item ? n.item.codigo : "~" + n.nombre);
       let f = mapa.get(clave);
       if (!f) { f = { grupo: n.grupo, categoria: n.categoria, codigo: n.item ? n.item.codigo : "", nombre: n.item ? n.item.nombre : n.nombre, unidad: n.item && n.item.unidad || "und",
@@ -2662,7 +2664,7 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
       f.porModulo += r.cant; f.total += r.cant * q;
     });
     const filas = [...mapa.values()].sort((a, b) => a.grupo.localeCompare(b.grupo) || a.categoria.localeCompare(b.categoria) || a.nombre.localeCompare(b.nombre));
-    return { filas, errores };
+    return { filas, errores, porPieza };
   }
 
   // ---------- operaciones del árbol ----------
@@ -6129,20 +6131,49 @@ const DespEscena = (function () {
     const RX = { costados: /costado/i, base: /base|techo|tapa|superior|inferior/i, fondo: /fondo|respaldo/i, entre: /entrepa|divisor/i, frentes: /puerta|frente|caj/i };
     const todos = [...new Set(piezasMod.map(f => f.pieza))];
     const lst = a => a.join(", "), mec = (d.mecanizados || []).filter(t => t.modulo === m.nombre), cont = t => mec.filter(x => x.tipo === t).length;
-    const herr = m.herrajes || [], pasos = [];
+    const herr = m.herrajes || [], pasos = [], pz = m.porPieza || [];
     let inst = [];   // piezas ya colocadas en pasos anteriores
+    // herrajes montados en las piezas de un paso: cantidad por pieza (solo los asignados a esas piezas)
+    const agrupa = arr => { const mp = new Map(); arr.forEach(h => { const k = h.codigo || h.nombre; const a = mp.get(k) || { q: 0, n: h.nombre }; a.q += h.cant; mp.set(k, a); }); return [...mp.values()].map(a => ({ q: Math.round(a.q), n: a.n })).filter(a => a.q > 0); };
+    const herrDe = names => agrupa(pz.filter(h => names.includes(h.pieza)));
+    const hb = names => herrDe(names).map(h => `x${h.q} ${h.n}`);   // etiquetas de herrajes del paso
+    const usados = new Set();   // piezas que aparecen en algún paso; el resto de herrajes va al paso de herrajes
+    const letraNom = nm => { const i = piezasMod.findIndex(f => f.pieza === nm); return i < 0 ? "" : letra[i]; };
+    const herramientaDe = p => /Verifica/.test(p.t) ? "" : /Mecaniza/.test(p.t) ? "Taladro con guía" : /fondo/.test(p.t) ? "Grapadora o clavos cortos" : /ajusta bisagras/.test(p.t) ? "Destornillador y separadores de 2 mm" : /Une /.test(p.t) ? "Martillo de goma y escuadra" : /herrajes|tornillo/i.test(p.t) ? "Destornillador" : /Revisa/.test(p.t) ? "Escuadra y nivel" : "Martillo de goma";
+    // orden real de montaje (por contacto entre piezas): una pieza por paso, con sus vecinos ya colocados
+    if (m.orden && m.orden.length) {
+      pasos.push({ t: "Verifica las piezas contra la tabla de abajo: cada letra es una pieza con su Nº.", badges: [`x${piezasMod.reduce((a, f) => a + (f.unidad || 1), 0)} piezas`], cur: todos, vis: todos });
+      if (mec.length) pasos.push({ t: "Mecaniza las piezas según el plano de mecanizados (tarugos, cazoletas, tornillos y ranuras).", badges: [["tarugo", "Tarugo"], ["cazoleta", "Cazoleta"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado"]].filter(([k]) => cont(k)).map(([k, n]) => `x${cont(k)} ${n}`), cur: todos, vis: todos });
+      const colocadas = [];
+      m.orden.forEach(nm => {
+        const V = ((m.vecinos || {})[nm] || []).filter(v => colocadas.includes(v)), cur = [nm];
+        const t = RX.fondo.test(nm) ? `Coloca ${nm} en su ranura y fíjalo cada ~150 mm.` : RX.frentes.test(nm) ? `Monta ${nm}: ajusta bisagras y correderas con una holgura uniforme de 2 mm.`
+          : V.length ? `Une ${nm} a ${lst(V)} con tarugos. Comprueba la escuadra midiendo las diagonales.` : `Coloca ${nm} en su posición de montaje y fíjalo provisionalmente.`;
+        colocadas.push(nm); usados.add(nm);
+        pasos.push({ t, badges: [`pieza ${letraNom(nm)}`, ...hb(cur)], cur, vis: [...colocadas], herr: herrDe(cur) });
+      });
+      const sueltosO = agrupa(pz.filter(h => !usados.has(h.pieza)));
+      if (sueltosO.length) pasos.push({ t: "Monta los herrajes restantes indicados a la derecha en sus piezas.", badges: sueltosO.map(h => `x${h.q} ${h.n}`), cur: [], vis: [...colocadas], herr: sueltosO });
+      pasos.push({ t: "Revisa que el módulo quede a escuadra, nivelado y sin holguras; limpia los cantos y entrega con su etiqueta.", badges: [], warn: true, cur: [], vis: todos });
+      pasos.forEach(p => { p.tool = herramientaDe(p); });
+      return pasos;
+    }
     pasos.push({ t: "Verifica las piezas contra la tabla de abajo: cada letra es una pieza con su Nº.", badges: [`x${piezasMod.reduce((a, f) => a + (f.unidad || 1), 0)} piezas`], cur: todos, vis: todos });
-    if (mec.length) pasos.push({ t: "Mecaniza las piezas según el plano de mecanizados (tarugos, cazoletas, tornillos y ranuras).", badges: [["tarugo", "Tarugo"], ["cazoleta", "Cazoleta"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado"]].filter(([k]) => cont(k)).map(([k, n]) => `x${cont(k)} ${n}`), cur: [], vis: todos });
+    if (mec.length) pasos.push({ t: "Mecaniza las piezas según el plano de mecanizados (tarugos, cazoletas, tornillos y ranuras).", badges: [["tarugo", "Tarugo"], ["cazoleta", "Cazoleta"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado"]].filter(([k]) => cont(k)).map(([k, n]) => `x${cont(k)} ${n}`), cur: todos, vis: todos });
     const C = idx(RX.costados), B = idx(RX.base);
-    if (C.length || B.length) { const cur = [...new Set([...nom(RX.costados), ...nom(RX.base)])]; inst = [...inst, ...cur]; pasos.push({ t: `Une ${C.length ? lst(C) : "los costados"} con ${B.length ? lst(B) : "la base y el techo"} usando tarugos. Comprueba la escuadra midiendo las diagonales.`, badges: [`x${C.length + B.length} ${lst([...C, ...B])}`], cur, vis: [...inst] }); }
+    if (C.length || B.length) { const cur = [...new Set([...nom(RX.costados), ...nom(RX.base)])]; inst = [...inst, ...cur]; cur.forEach(x => usados.add(x)); pasos.push({ t: `Une ${C.length ? lst(C) : "los costados"} con ${B.length ? lst(B) : "la base y el techo"} usando tarugos. Comprueba la escuadra midiendo las diagonales.`, badges: [`x${C.length + B.length} ${lst([...C, ...B])}`, ...hb(cur)], cur, vis: [...inst], herr: herrDe(cur) }); }
     const F = idx(RX.fondo);
-    if (F.length) { const cur = nom(RX.fondo); inst = [...inst, ...cur]; pasos.push({ t: `Coloca el fondo ${lst(F)} en su ranura y fíjalo cada ~150 mm.`, badges: [`x${F.length} ${lst(F)}`], cur, vis: [...inst] }); }
+    if (F.length) { const cur = nom(RX.fondo); inst = [...inst, ...cur]; cur.forEach(x => usados.add(x)); pasos.push({ t: `Coloca el fondo ${lst(F)} en su ranura y fíjalo cada ~150 mm.`, badges: [`x${F.length} ${lst(F)}`, ...hb(cur)], cur, vis: [...inst], herr: herrDe(cur) }); }
     const E = idx(RX.entre);
-    if (E.length) { const cur = nom(RX.entre); inst = [...inst, ...cur]; pasos.push({ t: `Coloca ${lst(E)} sobre sus tarugos o soportes, a la altura del plano.`, badges: [`x${E.length} ${lst(E)}`], cur, vis: [...inst] }); }
-    if (herr.length) pasos.push({ t: "Monta los herrajes indicados en el panel de la derecha.", badges: herr.map(h => `x${Math.round(h.porModulo)} ${h.nombre}`), cur: [], vis: [...inst] });
+    if (E.length) { const cur = nom(RX.entre); inst = [...inst, ...cur]; cur.forEach(x => usados.add(x)); pasos.push({ t: `Coloca ${lst(E)} sobre sus tarugos o soportes, a la altura del plano.`, badges: [`x${E.length} ${lst(E)}`, ...hb(cur)], cur, vis: [...inst], herr: herrDe(cur) }); }
     const Fr = idx(RX.frentes);
-    if (Fr.length) { const cur = nom(RX.frentes); inst = [...inst, ...cur]; pasos.push({ t: `Monta ${lst(Fr)}: ajusta bisagras y correderas con una holgura uniforme de 2 mm.`, badges: [`x${Fr.length} ${lst(Fr)}`], cur, vis: [...inst] }); }
+    if (Fr.length) { const cur = nom(RX.frentes); inst = [...inst, ...cur]; cur.forEach(x => usados.add(x)); pasos.push({ t: `Monta ${lst(Fr)}: ajusta bisagras y correderas con una holgura uniforme de 2 mm.`, badges: [`x${Fr.length} ${lst(Fr)}`, ...hb(cur)], cur, vis: [...inst], herr: herrDe(cur) }); }
+    // herrajes que no van montados en ninguna pieza de los pasos anteriores (o sin pieza asignada): paso propio
+    const sueltos = agrupa(pz.filter(h => !usados.has(h.pieza)));
+    if (sueltos.length) pasos.push({ t: "Monta los herrajes restantes indicados a la derecha en sus piezas.", badges: sueltos.map(h => `x${h.q} ${h.n}`), cur: [], vis: [...inst], herr: sueltos });
+    else if (!pz.length && herr.length) pasos.push({ t: "Monta los herrajes indicados a la derecha.", badges: herr.map(h => `x${Math.round(h.porModulo)} ${h.nombre}`), cur: [], vis: [...inst], herr: herr.map(h => ({ q: Math.round(h.porModulo), n: h.nombre })) });   // sin asignación por pieza
     pasos.push({ t: "Revisa que el módulo quede a escuadra, nivelado y sin holguras; limpia los cantos y entrega con su etiqueta.", badges: [], warn: true, cur: [], vis: todos });
+    pasos.forEach(p => { p.tool = herramientaDe(p); });
     return pasos;
   }
   function pdfEnsamble(d, hojaNombre, imgs) {
@@ -6170,6 +6201,9 @@ const DespEscena = (function () {
         txt(xD, yL, 8.5, "HERRAJES PARA ARMADO", true); linea(xD, yL - 4, xD + wD, yL - 4, 0.8); yL -= 18;
         const items = herr.map(h => ({ q: Math.round(h.porModulo), n: h.nombre || "" }))
           .concat([["tarugo", "Tarugo de madera"], ["cazoleta", "Cazoleta de bisagra"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado / fresado"]].filter(([k]) => (d.mecanizados || []).some(t => t.modulo === m.nombre && t.tipo === k)).map(([k, n]) => ({ q: (d.mecanizados || []).filter(t => t.modulo === m.nombre && t.tipo === k).length, n })));
+        const TIPOS = [["tarugo", "Tarugo", [0.886, 0.541, 0]], ["cazoleta", "Cazoleta", [0.118, 0.533, 0.898]], ["tornillo", "Tornillo", [0.18, 0.49, 0.196]], ["ranura", "Ranura", [0.827, 0.184, 0.184]], ["fresado", "Vaciado", [0.557, 0.141, 0.667]]];
+        const presentes = TIPOS.filter(([k]) => (d.mecanizados || []).some(t => t.modulo === m.nombre && t.tipo === k && t.x != null && t.y != null));
+        if (presentes.length) { txt(xD, yL, 7, "PERFORACIONES (vista isométrica)", true); yL -= 12; presentes.forEach(([k, n, c2]) => { const n2 = (d.mecanizados || []).filter(t => t.modulo === m.nombre && t.tipo === k && t.x != null && t.y != null).length; o.push(`${f2(c2[0])} ${f2(c2[1])} ${f2(c2[2])} rg ${f2(xD)} ${f2(yL - 1)} 7 7 re f 0 g`); txt(xD + 11, yL, 7, n + " · " + n2, false); yL -= 11; }); yL -= 6; }
         const cw = wD / 2, chH = 44;
         items.forEach((it, k) => { const cx = xD + (k % 2) * cw, cy = yL - Math.floor(k / 2) * chH; caja(cx + 2, cy - 14, 36, 13, 0.8); txt(cx + 7, cy - 10.5, 7.5, "x" + it.q, true); envolverTxt(it.n, 20).slice(0, 3).forEach((l, q) => txt(cx + 2, cy - 24 - q * 8, 6.5, l, false)); });
       };
@@ -6181,6 +6215,7 @@ const DespEscena = (function () {
         const slot = i % 4, cx = M + (slot % 2) * 300, cy = TOP - Math.floor(slot / 2) * 215;
         caja(cx, cy - 28, 28, 28, 1.5); txt(cx + (i + 1 < 10 ? 8 : 4), cy - 19, 13, String(i + 1), true);
         let ty = cy - 8; envolverTxt(p.t, 56).forEach(l => { txt(cx + 36, ty, 7.8, l, false); ty -= 10.5; });
+        if (p.tool) { caja(cx + 36, ty - 2, 10, 10, 0.8); txt(cx + 39.5, ty + 0.5, 7, p.tool.charAt(0).toUpperCase(), true); txt(cx + 51, ty, 7, p.tool, false); ty -= 14; }   // herramienta del paso: símbolo (inicial) y nombre
         let bx = cx + 36, by = ty - 4; p.badges.forEach(b => { const w = anc(b, 6.5, true) + 10; if (bx + w > cx + 280) { bx = cx + 36; by -= 13; } caja(bx, by - 8, w, 12, 0.8); txt(bx + 5, by - 4.5, 6.5, b, true); bx += w + 5; });
         const yImg = cy - 84, imP = (im.pasos || [])[i];
         if (imP) { lista.push(imP); o.push(`q 180 0 0 126 ${f2(cx)} ${f2(yImg - 126)} cm /Im${lista.length - 1} Do Q`); }
@@ -9568,6 +9603,7 @@ const Editor = (function () {
         if (!f.esZocalo) for (let u = 1; u <= q; u++) piezasFisicas.push({ cod, gi, u, q, modulo: nombre, f, tb, HR });
       });
       const L = M.listado(Object.assign({}, d.def, { cantidad: 1 }), d.ev);
+      lm.porPieza = L.porPieza || [];   // herrajes por pieza (por unidad de módulo), para los pasos del plano
       L.filas.forEach(h => {
         lm.herrajes.push({ grupo: h.grupo, categoria: h.categoria, codigo: h.codigo || "", nombre: h.nombre, unidad: h.unidad, porModulo: h.porModulo, total: h.porModulo * q });
         const k = h.grupo + "|" + h.categoria + "|" + (h.codigo || h.nombre); const a = her.get(k) || { grupo: h.grupo, categoria: h.categoria, codigo: h.codigo, nombre: h.nombre, unidad: h.unidad, cant: 0 }; a.cant += h.porModulo * q; her.set(k, a);
@@ -9727,16 +9763,53 @@ const Editor = (function () {
     const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0);
     return { w: im.width, h: im.height, bin: atob(cv.toDataURL("image/jpeg", 0.9).split(",")[1]) };
   }
+  // orden real de montaje: dos piezas están en contacto si una cara de la una toca (±2 mm) a la otra y se solapan en los otros dos ejes.
+  // Se parte de la pieza de mayor volumen (la estructura) y se recorre por contactos (BFS); lo que no toca nada va al final.
+  function ordenMontaje(esc) {
+    const caja = new Map();
+    (esc && esc.items || []).forEach(i => { if (i.tipo === "pieza" && i.nombre && i.l && i.h && i.p && !caja.has(i.nombre)) caja.set(i.nombre, i); });
+    const nombres = [...caja.keys()], tol = 2;
+    const ej = i => [[i.x, i.x + i.l], [i.y, i.y + i.h], [i.z, i.z + i.p]];
+    const toca = (A, B) => [0, 1, 2].some(k => {
+      const gap = Math.max(A[k][0] - B[k][1], B[k][0] - A[k][1]);
+      if (gap > tol) return false;
+      return [0, 1, 2].filter(j => j !== k).every(j => Math.min(A[j][1], B[j][1]) - Math.max(A[j][0], B[j][0]) > 1);
+    });
+    const ejes = new Map(nombres.map(n => [n, ej(caja.get(n))])), vecinos = {};
+    // los frentes (puertas, cajones) no son estructura: se montan al final, cuando el cuerpo ya está armado
+    const esFrente = n => /puerta|frente|caj/i.test(n), esCuerpo = nombres.filter(n => !esFrente(n));
+    nombres.forEach(n => { vecinos[n] = nombres.filter(o => o !== n && toca(ejes.get(n), ejes.get(o))); });
+    const vol = n => { const i = caja.get(n); return i.l * i.h * i.p; };
+    const orden = [], vis = new Set();
+    const inicio = [...esCuerpo].filter(n => !/fondo|respaldo/i.test(n)).sort((a, b) => vol(b) - vol(a))[0];
+    // voraz: entre las piezas que tocan algo ya montado, se monta la que más contactos tiene con lo colocado (empate: la de mayor volumen)
+    if (inicio) { vis.add(inicio); orden.push(inicio); }
+    for (;;) {
+      const cand = esCuerpo.filter(n => !vis.has(n) && vecinos[n].some(o => vis.has(o) && !esFrente(o)));
+      if (!cand.length) break;
+      const cont = n => vecinos[n].filter(o => vis.has(o)).length;
+      const elegida = cand.sort((a, b) => cont(b) - cont(a) || vol(b) - vol(a))[0];
+      vis.add(elegida); orden.push(elegida);
+    }
+    esCuerpo.forEach(n => { if (!vis.has(n)) { vis.add(n); orden.push(n); } });   // cuerpo sin contacto con el resto: al final del cuerpo
+    nombres.forEach(n => { if (!vis.has(n)) { vis.add(n); orden.push(n); } });   // frentes
+    const colocadasAntes = {};   // para cada pieza, sus vecinos que se montan antes que ella
+    orden.forEach((n, k) => { colocadasAntes[n] = (vecinos[n] || []).filter(o => orden.indexOf(o) < k); });
+    return { orden, vecinos: colocadasAntes };
+  }
   async function imagenesModulos(d) {
     const out = {};
     for (const g of gruposCons()) {
       try {
         const nombre = g[0].nombre, dd = calcCopia(g[0].mid), m = d.listaMod.find(x => x.nombre === nombre);
         if (!dd || !m || !window.Visor3D) continue;
-        const esc = escenaDe(dd.def, dd.ev, null, new Proxy({}, { get: () => false }), { huecos: false, cantos: false, puertas: true, herrajes: false, xray: false, veta: false, _h: null });
+        // con herrajes: bisagras, tarugos, correderas y los modelos 3D cargados (STEP/DXF/OBJ/STL) van montados en cada pieza
+        const esc = escenaDe(dd.def, dd.ev, null, new Proxy({}, { get: () => false }), { huecos: false, cantos: false, puertas: true, herrajes: true, xray: false, veta: false, _h: null });
+        const og = ordenMontaje(esc); m.orden = og.orden; m.vecinos = og.vecinos;   // el orden de montaje sale de la geometría de la escena
         const pasos = DespEscena.pasosDeModulo(d, m);
         const gen = window.Visor3D.miniatura(esc);
-        const pngs = window.Visor3D.isoPasos(esc, pasos.map(p => ({ cur: p.cur, vis: p.vis })), 480, 336);
+        const marcas = (d.mecanizados || []).filter(t => t.modulo === nombre).map(t => ({ nombre: t.pieza, tipo: t.tipo, cara: t.cara, x: t.x, y: t.y, z: t.z, d: t.d, prof: t.prof, esp: t.esp, largo: t.largo, ancho: t.ancho }));
+        const pngs = window.Visor3D.isoPasos(esc, pasos.map(p => ({ cur: p.cur, vis: p.vis })), 480, 336, marcas);
         out[nombre] = { general: gen ? await pngAJpeg(gen) : null, pasos: [] };
         for (const u of pngs) out[nombre].pasos.push(await pngAJpeg(u));
       } catch (e) { /* módulo sin imágenes: el plano sale solo con texto */ }
@@ -10106,7 +10179,7 @@ const Editor = (function () {
     instancias.push(i); selUid = i.uid; refrescarEscena(); emsg("Módulo agregado desde Despiece ✓"); return true;
   }
   return { selAlPasar, activar, abrirEscenaProyecto, asegurarCat, invalidarCat: () => { catViejo = true; }, catalogo: () => cat, abrirDefEditor, agregarDefEscena, escenaActiva: () => !!escId, _instancias: () => instancias.map(i => ({ abierta: i.abierta, cajAbs: i.cajAbs, nombre: i.nombre, mid: i.mid, def: copias[i.mid] && copias[i.mid].def })), seleccionar, menu, refrescarVisor, agregarCota, borrarCota, borrarCotas, accionRecorrido: (a, uid) => { if (a === "editar" && window.Visor3D) window.Visor3D.salirCaminar(); accionEsc(a === "editar" ? "edit" : "puertas", uid); }, info: t => { $("ed-info").textContent = t; },
-    _datos: () => datosDespiece(), _pres: d => calcPres(d), _estado: () => ({ mod, ev, sel, abiertas, items: escena().items }), _esc: (md, ev2) => escenaDe(md, ev2, null, new Proxy({}, { get: () => false }), { huecos: false, cantos: false, puertas: true, herrajes: false, xray: false, veta: false, _h: null }) };
+    _datos: () => datosDespiece(), _pres: d => calcPres(d), _estado: () => ({ mod, ev, sel, abiertas, items: escena().items }), _esc: (md, ev2) => escenaDe(md, ev2, null, new Proxy({}, { get: () => false }), { huecos: false, cantos: false, puertas: true, herrajes: true, xray: false, veta: false, _h: null }), _orden: esc => ordenMontaje(esc) };
 })();
 
 window.Editor = Editor;
@@ -11535,25 +11608,80 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     r.dispose(); return url;
   }
   // vista isométrica por pasos (estilo instrucciones): cada paso muestra las piezas ya colocadas; las del paso en color y el resto en gris
-  function isoPasos(esc, pasos, W, H) {
+  function isoPasos(esc, pasos, W, H, marcas) {
     const cv = document.createElement("canvas");
     const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.setClearColor(0xffffff, 1);
     const sc = new THREE.Scene(); sc.add(new THREE.AmbientLight(0xffffff, 1.15)); const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(700, 1000, 900); sc.add(dl);
     const g = new THREE.Group(); sc.add(g);
     const nPicks = picks.length, nHue = picksHueco.length, out = [];
+    const COL = { tarugo: 0xe08a00, cazoleta: 0x1e88e5, tornillo: 0x2e7d32, ranura: 0xd32f2f, fresado: 0x8e24aa };
     try {
       const c = construir(esc, g, "", false, null); if (!c) return out;
       const mine = picks.slice(nPicks);
       picksHueco.slice(nHue).forEach(h => { h.visible = false; });
-      const orig = new Map(mine.map(m => [m, m.material]));
-      const grey = new THREE.MeshStandardMaterial({ color: 0xdcdcdc, roughness: 0.8, metalness: 0 });
+      // estilo técnico (instrucciones): relleno claro, contorno negro en las piezas del paso y gris en las anteriores
+      const T = { cur: new THREE.MeshBasicMaterial({ color: 0xffffff }), old: new THREE.MeshBasicMaterial({ color: 0xdcdcdc }), hwCur: new THREE.MeshBasicMaterial({ color: 0x9a9a9a }), hwOld: new THREE.MeshBasicMaterial({ color: 0xe6e6e6 }) };
+      const aristas = new Map(), hwPart = [];
+      mine.forEach(m => {
+        if (!m.geometry) return;
+        const ln = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 25), new THREE.LineBasicMaterial({ color: 0x000000 }));
+        ln.raycast = () => {}; m.add(ln); aristas.set(m, ln);
+        m.traverse(o => { if (o !== m && o.isMesh && o.material) hwPart.push({ o, m }); });   // herrajes y modelos montados en la pieza (siguen su visibilidad y color)
+      });
       const bb = new THREE.Box3().setFromObject(g), ctr = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
       const R = Math.max(sz.length() / 2, 1), hh = R * 1.05, hw = hh * W / H;
+      // perforaciones de cara: disco de color sobre la cara de la pieza (hijo de la escena; se oculta con su pieza)
+      g.updateMatrixWorld(true);
+      const marcasG = [];
+      mine.forEach(m => {
+        const nm = m.userData && m.userData.it ? m.userData.it.nombre : "";
+        const hs = (marcas || []).filter(h => h.nombre === nm && h.x != null && h.y != null);
+        if (!hs.length) return;
+        m.geometry.computeBoundingBox(); const gb = m.geometry.boundingBox;
+        const ext = [gb.max.x - gb.min.x, gb.max.y - gb.min.y, gb.max.z - gb.min.z], mn = [gb.min.x, gb.min.y, gb.min.z];
+        hs.forEach(h => {
+          // eje del grosor = el que mide lo mismo que el espesor de la pieza; X = largo, Y = ancho (los otros dos ejes)
+          const cerca = (v, ref) => ref == null ? 1e9 : Math.abs(v - Number(ref));
+          const ti = [0, 1, 2].reduce((b, k) => cerca(ext[k], h.esp) < cerca(ext[b], h.esp) ? k : b, 0);
+          const otros = [0, 1, 2].filter(k => k !== ti);
+          const [ka, kb] = cerca(ext[otros[0]], h.largo) <= cerca(ext[otros[1]], h.largo) ? otros : [otros[1], otros[0]];
+          const cara2 = /2/.test(h.cara || ""), pos = [0, 0, 0];
+          pos[ti] = (cara2 ? mn[ti] + ext[ti] : mn[ti]) + (cara2 ? 0.6 : -0.6);
+          pos[ka] = mn[ka] + Number(h.x); pos[kb] = mn[kb] + Number(h.y);
+          const rad = Math.max((Number(h.d) || 8) / 2, R * 0.022);   // tamaño mínimo para que se vean en la vista completa
+          let geo = new THREE.CylinderGeometry(rad, rad, 1.2, 16);
+          if (ti === 0) geo.rotateZ(Math.PI / 2); else if (ti === 2) geo.rotateX(Math.PI / 2);
+          const mk = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: COL[h.tipo] || 0x111111 }));
+          mk.position.copy(m.localToWorld(new THREE.Vector3(pos[0], pos[1], pos[2]))); mk.raycast = () => {};
+          mk.userData = { nombre: nm }; g.add(mk); marcasG.push(mk);
+        });
+      });
+      // flecha de montaje: en cada pieza del paso, sale del lado exterior del módulo por el eje de su espesor (dirección de inserción aproximada)
+      const flechas = new Map(), nUni = new Set(mine.map(m => m.userData && m.userData.it ? m.userData.it.nombre : "")).size;
+      mine.forEach(m => {
+        if (!m.geometry) return;
+        m.geometry.computeBoundingBox(); const gb = m.geometry.boundingBox, ext = [gb.max.x - gb.min.x, gb.max.y - gb.min.y, gb.max.z - gb.min.z];
+        const ti = ext.indexOf(Math.min(...ext));
+        const dirW = new THREE.Vector3(); dirW.setComponent(ti, 1).transformDirection(m.matrixWorld);
+        const cW = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3());
+        const s = cW.clone().sub(ctr).dot(dirW) >= 0 ? 1 : -1, nOut = dirW.clone().multiplyScalar(s);
+        const origen = cW.clone().add(nOut.clone().multiplyScalar(ext[ti] / 2 + R * 0.3));
+        const fl = new THREE.ArrowHelper(nOut.clone().negate(), origen, R * 0.32, 0x000000, R * 0.09, R * 0.05);
+        fl.raycast = () => {}; fl.visible = false; g.add(fl); flechas.set(m, fl);
+      });
       const cam = new THREE.OrthographicCamera(-hw, hw, hh, -hh, 1, R * 20);
       cam.position.copy(ctr).add(new THREE.Vector3(1, 0.85, 1).normalize().multiplyScalar(R * 6)); cam.lookAt(ctr); cam.updateProjectionMatrix();
       pasos.forEach(p => {
         const cur = new Set(p.cur), vis = new Set(p.vis);
-        mine.forEach(m => { const nm = m.userData && m.userData.it ? m.userData.it.nombre : ""; m.visible = vis.has(nm); m.material = cur.has(nm) ? orig.get(m) : grey; });
+        const montaje = cur.size > 0 && cur.size < nUni;   // flechas solo en pasos que montan piezas (no en verificación ni en revisión)
+        mine.forEach(m => {
+          const nm = m.userData && m.userData.it ? m.userData.it.nombre : "", en = cur.has(nm);
+          m.visible = vis.has(nm); m.material = en ? T.cur : T.old;
+          const ln = aristas.get(m); if (ln) ln.material.color.set(en ? 0x000000 : 0x8c8c8c);
+          const fl = flechas.get(m); if (fl) fl.visible = montaje && en && vis.has(nm);
+        });
+        hwPart.forEach(({ o, m }) => { const nm = m.userData && m.userData.it ? m.userData.it.nombre : ""; o.material = cur.has(nm) ? T.hwCur : T.hwOld; });
+        marcasG.forEach(mk => { const en = cur.has(mk.userData.nombre); mk.visible = vis.has(mk.userData.nombre); mk.material.depthTest = !en; mk.renderOrder = en ? 10 : 0; });   // perforaciones de las piezas del paso: encima de la geometría (también las de caras ocultas)
         r.render(sc, cam); out.push(cv.toDataURL("image/png"));
       });
     } catch (e) { out.length = 0; }
