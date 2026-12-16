@@ -2043,7 +2043,11 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
           <label style="margin:0">Hoja PDF</label><select id="co-hoja" style="width:auto"></select>
           <button class="btn primary" type="button" id="co-xlsx" title="Excel con: resumen, corte por material (con Nº de pieza), listado de módulos, cantos y herrajes">Exportar Excel</button>
           <button class="btn primary" type="button" id="co-pdf" title="PDF con corte por material, listado de módulos, cantos y herrajes">Exportar PDF</button>
-          <button class="btn primary" type="button" id="co-pdfmod" title="Un PDF por cada módulo de la escena, con su corte, cantos y herrajes">PDF por módulo</button>
+          <button class="btn" type="button" data-pdfsec="mod" title="Solo módulos y cantidades de la escena">PDF módulos y cantidades</button>
+          <button class="btn" type="button" data-pdfsec="corte" title="Solo listado de corte por material (y perfiles)">PDF listado de corte</button>
+          <button class="btn" type="button" data-pdfsec="lmod" title="Solo listado de módulos (piezas, herrajes, mecanizados)">PDF listado de módulos</button>
+          <button class="btn" type="button" data-pdfsec="cantos" title="Solo cantos con metros lineales">PDF cantos</button>
+          <button class="btn" type="button" data-pdfsec="opt" title="Plano de corte: dónde va cada pieza en cada lámina">PDF optimización de corte</button>
           <label style="margin:0">Etiquetas</label><select id="co-etq" style="width:auto"></select>
           <button class="btn primary" type="button" id="co-optpdf" title="PDF con el plano de cada lámina: dónde va cada pieza numerada">Plano de corte (PDF)</button>
           <button class="btn primary" type="button" id="co-etqb" title="Una etiqueta por pieza con su número único, para pegar al cortar">Etiquetas (PDF)</button>
@@ -5890,7 +5894,8 @@ const DespEscena = (function () {
   const anc = (s, tam, neg) => { let w = 0; for (const c of latin(s)) w += "ilj.,:;|!' ()[]tfIr".includes(c) ? 278 : "mwMW".includes(c) ? 833 : /[A-Z]/.test(c) ? 667 : /[0-9]/.test(c) ? 556 : 520; return w / 1000 * tam * (neg ? 1.06 : 1.02); };
   const cortar = (s, w, tam, neg) => { s = latin(s); if (anc(s, tam, neg) <= w) return s; while (s.length > 1 && anc(s + "..", tam, neg) > w) s = s.slice(0, -1); return s + ".."; };
   const f2 = n => (Math.round(n * 100) / 100).toString();
-  function pdf(d, hojaNombre) {
+  function pdf(d, hojaNombre, secc) {
+    const on = k => !secc || secc.has(k);   // secciones a incluir (mod, corte, lmod, cantos); sin parametro = consolidado completo
     const [pw0, ph0] = HOJAS[hojaNombre] || HOJAS.A4, PW = Math.max(pw0, ph0), PH = Math.min(pw0, ph0), M = 34, LH = 12.5, FS = 7.8;
     const paginas = []; let o = null, y = 0;
     const nueva = () => { o = []; paginas.push(o); y = PH - M - 44; o.push("0.04 0.04 0.04 rg"); txt(M, PH - M - 6, 12, "VENTERO ESTUDIO", true); o.push("0 g"); txt(M, PH - M - 18, 8, "Escena: " + d.escena + (d.proyecto ? "  ·  Proyecto: " + d.proyecto : ""), false); txt(PW - M - anc(d.fecha, 8), PH - M - 18, 8, d.fecha, false); o.push("0.5 w 0.6 G " + f2(M) + " " + f2(PH - M - 24) + " m " + f2(PW - M) + " " + f2(PH - M - 24) + " l S 0 G"); };
@@ -5911,24 +5916,31 @@ const DespEscena = (function () {
       if (total) { if (libre() < LH * 2) { nueva(); enca(); } o.push(`0.5 w 0.3 G ${f2(M)} ${f2(y + LH - 3)} m ${f2(M + cols.reduce((s, c) => s + c.w, 0))} ${f2(y + LH - 3)} l S 0 G`); filaTabla(cols, total, { neg: true }); }
     };
     const fmtn = (n, dec) => (Math.round(n * Math.pow(10, dec)) / Math.pow(10, dec)).toLocaleString("es-CO", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    if (on("corte")) {
     // 1) resumen por material
     const cR = escalar([{ t: "Material (código)", w: 150 }, { t: "Proveedor", w: 150 }, { t: "Sustrato", w: 110 }, { t: "Color", w: 130 }, { t: "Piezas", w: 60, der: 1 }, { t: "Área (m²)", w: 70, der: 1 }, { t: "Canto (ml)", w: 70, der: 1 }]);
     tabla("RESUMEN POR MATERIAL", (d.materialesEscena ? "Materiales generales: " + d.materialesEscena + ".  " : "") + "Medidas finales en mm, sin desperdicio.", cR, d.materiales.map(m => [m.cod, m.prov, m.sus, m.color, m.piezas, fmtn(m.area, 3), fmtn(m.ml, 2)]),
       ["TOTAL", "", "", "", d.materiales.reduce((s, m) => s + m.piezas, 0), fmtn(d.materiales.reduce((s, m) => s + m.area, 0), 3), fmtn(d.materiales.reduce((s, m) => s + m.ml, 0), 2)]);
+    }
+    if (on("mod")) {
     // módulos de la escena (misma página si cabe)
     y -= 10;
-    if (libre() < 70) nueva();
+    if (!o || libre() < 70) nueva();
     o.push("0.04 0.04 0.04 rg"); txt(M, y, 10.5, "MÓDULOS DE LA ESCENA", true); o.push("0 g"); y -= 13;
     const cM = escalar([{ t: "#", w: 22, der: 1 }, { t: "Módulo", w: 190 }, { t: "Descripción", w: 470 }, { t: "Cant.", w: 40, der: 1 }]);
     const encM = () => filaTabla(cM, cM.map(c => c.t), { fondo: "0.9 0.925 0.937", neg: true, linea: true });
     encM();
     d.modulos.forEach((m, i) => { if (libre() < LH * 2) { nueva(); encM(); } filaTabla(cM, [i + 1, m.nombre, m.descripcion, m.cantidad]); });
     if (d.avisos.length) { y -= 6; d.avisos.forEach(a => { if (libre() < LH * 2) nueva(); txt(M, y, 7.5, "AVISO: " + a, false); y -= LH; }); }
+    }
+    if (on("corte")) {
     // 2) listado de CORTE: una sección por material, una fila por pieza física con su número único
     const cD = escalar([{ t: "Nº pieza", w: 78 }, { t: "Módulo", w: 130 }, { t: "Ud.", w: 30 }, { t: "Pieza", w: 150 }, { t: "Código", w: 48 }, { t: "Largo", w: 50, der: 1 }, { t: "Ancho", w: 50, der: 1 }, { t: "Esp.", w: 34, der: 1 }, { t: "Cantos", w: 100 }, { t: "Canto ml", w: 50, der: 1 }, { t: "Área m²", w: 50, der: 1 }]);
     d.materiales.forEach(m => tabla("LISTADO DE CORTE · MATERIAL " + m.cod, [m.prov, m.sus, m.color].filter(Boolean).join(" · ") + "  ·  " + m.piezas + " piezas", cD,
       m.filas.map(r => [r.num, r.modulo, r.unidad, r.pieza, r.codigo, fmtn(r.largo, 1), fmtn(r.ancho, 1), fmtn(r.esp, 1), r.cantos, fmtn(r.ml, 2), fmtn(r.area, 3)]),
       ["TOTAL " + m.cod, "", "", "", "", "", "", "", "", fmtn(m.ml, 2), fmtn(m.area, 3)]));
+    }
+    if (on("lmod")) {
     // 3) listado de módulos
     const cL = escalar([{ t: "Tipo", w: 48 }, { t: "Pieza / ítem", w: 200 }, { t: "Código", w: 80 }, { t: "Medidas / unidad", w: 120 }, { t: "Material / categoría", w: 140 }, { t: "Cantos", w: 90 }, { t: "Por mód.", w: 46, der: 1 }, { t: "Total", w: 46, der: 1 }]);
     const encL = () => filaTabla(cL, cL.map(c => c.t), { fondo: "0.9 0.925 0.937", neg: true, linea: true });
@@ -5940,16 +5952,22 @@ const DespEscena = (function () {
       m.herrajes.forEach(h => { if (libre() < LH * 2) { nueva(); encL(); } filaTabla(cL, [h.grupo === "INSUMOS" ? "Insumo" : "Herraje", h.nombre, h.codigo, h.unidad, h.categoria, "", fmtn(h.porModulo, 2), fmtn(h.total, 2)]); });
       y -= 8;
     });
+    }
+    if (on("cantos")) {
     // 4) cantos
     tabla("CANTOS", "Metros lineales netos (sin desperdicio).", escalar([{ t: "Código de canto", w: 110 }, { t: "Descripción", w: 330 }, { t: "Grosor", w: 50, der: 1 }, { t: "Ancho", w: 50, der: 1 }, { t: "Metros lineales", w: 80, der: 1 }, { t: "Precio/ml", w: 70, der: 1 }, { t: "Valor", w: 80, der: 1 }]),
       d.cantos.map(c => [c.codigo, c.desc, fmtn(c.grosor, 2), c.ancho ? fmtn(c.ancho, 0) : "", fmtn(c.ml, 2), c.precio == null ? "" : fmtn(c.precio, 0), c.precio == null ? "" : fmtn(c.valor, 0)]),
       ["TOTAL", "", "", "", fmtn(d.cantos.reduce((a, c) => a + c.ml, 0), 2), "", fmtn(d.cantos.reduce((a, c) => a + (c.valor || 0), 0), 0)]);
+    }
+    if (on("corte")) {
     if (d.perfiles && d.perfiles.length) d.perfiles.forEach(p => {
       const pl = p.plan;
       tabla("PERFIL " + p.codigo + " · " + p.nombre, pl.sinBarras ? "AVISO: " + pl.avisos[0] : `${pl.nBarras} barra(s) de ${fmtn(pl.barra.largo, 0)} mm - costo ${fmtn(pl.costo, 0)} - sobrante ${fmtn(pl.desperdicio, 0)} mm (${fmtn(pl.pct, 1)} %)`,
         escalar([{ t: "Largo corte (mm)", w: 90, der: 1 }, { t: "Cant.", w: 40, der: 1 }, { t: "Módulo · pieza", w: 300 }, { t: "Barra / sobrante", w: 260 }]),
         p.cortes.map((c, i) => [fmtn(c.largo, 1), c.cant, c.piezas.join("; "), pl.barras[i] ? "Barra " + (i + 1) + ": " + pl.barras[i].items.map(x => fmtn(x, 0)).join(" + ") + " (sob. " + fmtn(pl.barras[i].sobrante, 0) + ")" : ""]), null);
     });
+    }
+    if (on("lmod")) {
     // 5) herrajes e insumos (total de la escena)
     if (d.mecanizados && d.mecanizados.length) {
       const nom = { cazoleta: "Cazoleta", tarugo: "Tarugo", tornillo: "Tornillo", ranura: "Ranura", fresado: "Vaciado / fresado" }, vv = v => v == null ? "" : fmtn(v, 1), rs = d.mecRes || {};
@@ -5959,6 +5977,7 @@ const DespEscena = (function () {
     }
     if (d.herrajes.length) tabla("HERRAJES E INSUMOS (TOTAL DE LA ESCENA)", null, escalar([{ t: "Tipo", w: 70 }, { t: "Categoría", w: 110 }, { t: "Código", w: 90 }, { t: "Descripción", w: 330 }, { t: "Unidad", w: 50 }, { t: "Cantidad", w: 70, der: 1 }]),
       d.herrajes.map(h => [h.grupo, h.categoria, h.codigo, h.nombre, h.unidad, fmtn(h.cant, 2)]), null);
+    }
     // numeración y ensamblado
     const N = paginas.length;
     paginas.forEach((p, i) => { const s = `Pagina ${i + 1} de ${N}`; p.push(`BT /F1 7 Tf ${f2(PW - M - anc(s, 7))} ${f2(M - 14)} Td (${s}) Tj ET`); p.push(`BT /F1 7 Tf ${f2(M)} ${f2(M - 14)} Td (VENTERO ESTUDIO - Interiorismo y carpinteria arquitectonica) Tj ET`); });
@@ -9609,27 +9628,19 @@ const Editor = (function () {
     if (tokens.size !== pieces.length) throw new Error("Supabase no devolvió todas las fichas de producción.");
     return tokens.size;
   }
-  // Un PDF por cada módulo de la escena (mismo formato que el consolidado, pero solo con las piezas de ese módulo)
-  async function exportarPdfPorModulo() {
+  // Un PDF por sección: módulos y cantidades · listado de corte · listado de módulos · cantos · optimización de corte
+  async function exportarPdfSeccion(sec) {
     const msgc = (t, mal) => { const m = $("co-msg"); m.textContent = t; m.className = "nota " + (mal ? "mal" : "bien"); };
     if (!instancias.length) return msgc("La escena no tiene módulos.", true);
-    if (soloLectura) return msgc("Escena final (solo lectura): reábrela para editar y exportar por módulo.", true);
-    const grupos = gruposCons(), todas = instancias, hoja = $("co-hoja").value;
-    const pp = DespEscena.nombreArchivo((escProy && escProy.numero || "") + "_" + (escNombre || "escena")), fecha = new Date().toISOString().slice(0, 10);
-    let hechos = 0; const omitidos = [];
     try {
-      for (let gi = 0; gi < grupos.length; gi++) {
-        const g = grupos[gi]; instancias = g;
-        const d = datosDespiece();
-        if (!d.materiales.length) { omitidos.push(g[0].nombre); continue; }
-        const nom = DespEscena.nombreArchivo(g[0].nombre);
-        DespEscena.descargar(DespEscena.pdf(d, hoja), "Consolidado_" + pp + "_" + nom + "_" + (gi + 1) + "_" + fecha + ".pdf", "application/pdf");
-        hechos++;
-        await new Promise(r => setTimeout(r, 450));   // el navegador necesita un respiro entre descargas
-      }
-    } catch (err) { msgc("No se pudo exportar por módulo: " + err.message, true); return; }
-    finally { instancias = todas; }
-    msgc(`${hechos} PDF generado(s), uno por módulo.` + (omitidos.length ? " Sin piezas (no exportados): " + omitidos.join(", ") : ""), !hechos);
+      const d = datosDespiece(), hoja = $("co-hoja").value;
+      if (!d.materiales.length) return msgc("No hay piezas para exportar (revisa los avisos del módulo).", true);
+      const pp = DespEscena.nombreArchivo((escProy && escProy.numero || "") + "_" + (escNombre || "escena")), fecha = d.fecha.slice(0, 10);
+      const NOM = { mod: "Modulos_y_cantidades", corte: "Listado_de_corte", lmod: "Listado_de_modulos", cantos: "Cantos", opt: "Optimizacion_de_corte" };
+      if (sec === "opt") DespEscena.descargar(DespEscena.pdfCorte(d, calcCorte(d), hoja), "Optimizacion_" + pp + "_" + fecha + ".pdf", "application/pdf");
+      else DespEscena.descargar(DespEscena.pdf(d, hoja, new Set([sec])), NOM[sec] + "_" + pp + "_" + fecha + ".pdf", "application/pdf");
+      msgc("PDF generado: " + NOM[sec].replace(/_/g, " ").toLowerCase() + ".");
+    } catch (err) { msgc("No se pudo exportar: " + err.message, true); }
   }
   async function exportarDespiece(tipo) {
     const msgc = (t, mal) => { const m = $("co-msg"); m.textContent = t; m.className = "nota " + (mal ? "mal" : "bien"); };
@@ -9706,7 +9717,7 @@ const Editor = (function () {
     $("es-opt").addEventListener("click", () => { abrirCons(); consTab = "opt"; pintarCons(); });
     $("co-xlsx").addEventListener("click", () => exportarDespiece("xlsx"));
     $("co-pdf").addEventListener("click", () => exportarDespiece("pdf"));
-    $("co-pdfmod").addEventListener("click", () => exportarPdfPorModulo());
+    document.querySelectorAll("[data-pdfsec]").forEach(b => b.addEventListener("click", () => exportarPdfSeccion(b.dataset.pdfsec)));
     $("co-etqb").addEventListener("click", () => exportarDespiece("etq"));
     $("co-p-pres").addEventListener("change", presCambio);
     $("co-p-pres").addEventListener("click", e => { const q = e.target.closest("[data-pimg-del]"); if (q) { e.preventDefault(); if (!soloLectura) { delete presCfg().img[q.dataset.pimgDel]; if (q.dataset.pimgDel === "firma") { try { localStorage.removeItem("modulum_firma"); } catch (x) {} } programarGuardado(); pintarCons(); } return; } const b = e.target.closest("[data-prespdf]"); if (b) exportarDespiece(b.dataset.prespdf === "cliente" ? "cot" : "costos"); });
