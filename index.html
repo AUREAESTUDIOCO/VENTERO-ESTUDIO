@@ -6197,8 +6197,10 @@ const DespEscena = (function () {
         if (p.t === "T") { o.push(`0 g BT /${p.neg ? "F2" : "F1"} ${f2(p.h)} Tf ${f2(p.x)} ${f2(p.y)} Td (${pt(p.s)}) Tj ET`); return; }
         const ps = p.pts.map((q, i) => `${f2(q[0])} ${f2(q[1])} ${i ? "l" : "m"}`).join(" ") + (p.cerr ? " h" : "");
         const trz = { A: "0 G 0.3 w", P: "0.5 G 0.18 w", H: "0 G 0.2 w [2 1.5] 0 d", D: "0 G 0.2 w [2 1.5] 0 d", C: "0 G 0.18 w", F: "0 G 0.25 w" }[p.trazo] || "0 G 0.25 w";
-        if (p.relleno) o.push(p.relleno === "b" ? "1 g" : "0.93 g");
-        o.push(`${trz} ${ps} ${p.relleno ? "b" : "S"} [] 0 d`);
+        if (p.col) o.push(`${f2(p.col[0])} ${f2(p.col[1])} ${f2(p.col[2])} rg`);
+        else if (p.relleno) o.push(p.relleno === "b" ? "1 g" : "0.93 g");
+        if (p.trazo === "N") o.push(`${ps} f`);
+        else o.push(`${trz} ${ps} ${p.relleno || p.col ? "b" : "S"} [] 0 d`);
       });
       o.push("Q");
     };
@@ -6247,14 +6249,16 @@ const DespEscena = (function () {
         if (hs.length) hs.forEach(h => envolverTxt(`x${h.q} ${h.n}`, 36).slice(0, 2).forEach(l => { txt(RX + 6, yy, 7.5, l, false); yy -= 9; }));
         else { txt(RX + 6, yy, 7.5, "Ninguno en este paso.", false); yy -= 9; }
         yy -= 6; txt(RX, yy, 7.5, "Perforaciones y vaciados", true); yy -= 11;
-        if (det.lista.length) det.lista.forEach(q => envolverTxt(`${q.n}. ${q.s}`, 38).slice(0, 3).forEach(l => { if (yy > M + 160) { txt(RX + 6, yy, 7, l, false); yy -= 8.5; } }));
+        if (det.lista.length) det.lista.forEach(q => envolverTxt(`${q.n}. ${q.s}`, 38).slice(0, 3).forEach(l => { if (yy > M + 285) { txt(RX + 6, yy, 7, l, false); yy -= 8.5; } }));
         else { txt(RX + 6, yy, 7.5, "Sin perforaciones en este paso.", false); yy -= 9; }
         // detalle de herrajes y tornillería (2 columnas, 2 filas), abajo a la derecha
-        txt(RX, M + 150, 7.5, "Detalle de herrajes y tornillería", true); linea(RX, M + 145, PW - M, M + 145, 0.5);
+        txt(RX, M + 282, 7.5, "Corte a escala real", true); linea(RX, M + 278, PW - M, M + 278, 0.5);
+        (det.cortes || []).forEach((c2, z) => { const cx = RX + z * 98, cy = M + 170; dibujar(c2.ops, cx, cy, 1); txt(cx, cy - 10, 6.5, c2.label.slice(0, 40), false); });
+        txt(RX, M + 134, 7.5, "Herrajes 3D", true); linea(RX, M + 130, PW - M, M + 130, 0.5);
         (det.sk || []).slice(0, 4).forEach((s2, z) => {
-          const cx = RX + (z % 2) * 96, base = M + 8 + (1 - Math.floor(z / 2)) * 66;
-          dibujar(s2.ops, cx, base + 14, 1);
-          txt(cx, base + 3, 6.5, `${s2.label}${s2.q ? " · x" + s2.q : ""}`, false);
+          const cx = RX + (z % 2) * 98, base = M + 6 + (1 - Math.floor(z / 2)) * 62;
+          dibujar(s2.ops, cx, base + 6, 1);
+          txt(cx, base - 4, 6.5, `${s2.label}${s2.q ? " · x" + s2.q : ""}`.slice(0, 40), false);
         });
       });
       // tabla de letras y piezas (página propia)
@@ -9832,35 +9836,30 @@ const Editor = (function () {
     orden.forEach((n, k) => { colocadasAntes[n] = (vecinos[n] || []).filter(o => orden.indexOf(o) < k); });
     return { orden, vecinos: colocadasAntes };
   }
-  // ---------- plano de ensamble en VECTOR (2D, sin 3D): vista isométrica de líneas, como dibujo técnico ----------
-  // Hoja de 250 × 126 unidades. Se ven las caras de +X, +Y y +Z; piezas ya montadas en gris, la del paso en negro.
-  // Agujeros: línea continua si están en la cara visible, discontinua si quedan en la cara oculta. Flechas de inserción y ampliaciones.
-  // Plano de ensamble en vector (isométrico tipo mecanizado). Cada paso ocupa una hoja completa.
-  // Unidades = puntos de la hoja (caja de 560 × 380). Explosión solo sobre un eje del mundo (X, Y o Z) con triedro de ejes.
+  // Plano de ensamble en vector, isométrico tipo mecanizado. Cada paso ocupa una hoja.
+  // Pintado por profundidad (pintor): las piezas que salen se dibujan al final para que no queden detrás de otras.
+  // Perforaciones, ranuras y vaciados a escala real; herrajes 3D sombreados (o el modelo cargado en la biblioteca).
   function ensambleVector(esc, marcas, pasos) {
     const W0 = 560, H0 = 380, PX = 22, PY = 22, EJES = ["X", "Y", "Z"], ETQ = { tarugo: "Tarugo", tornillo: "Tornillo", cazoleta: "Cazoleta", ranura: "Ranura del fondo", fresado: "Vaciado" };
     const fz = v => String(Math.round(v * 10) / 10);
     const piezas = (esc && esc.items || []).filter(i => i.tipo === "pieza" && i.nombre && i.l && i.h && i.p);
     if (!piezas.length) return { w: W0, h: H0, general: [], pasos: [] };
     const C = Math.cos(Math.PI / 6), S = 0.5;
-    const pr = (x, y, z) => [(x - z) * C, y - (x + z) * S];   // isométrica: X hacia abajo-derecha, Z hacia abajo-izquierda, Y arriba
+    const pr = (x, y, z) => [(x - z) * C, y - (x + z) * S];   // isométrica: X abajo-derecha, Z abajo-izquierda, Y arriba
     const info = piezas.map(i => ({ nombre: i.nombre, dims: [i.l, i.h, i.p], lo: [i.x, i.y, i.z], hi: [i.x + i.l, i.y + i.h, i.z + i.p] }));
     info.forEach(f => { f.c = f.lo.map((v, j) => (v + f.hi[j]) / 2); });
-    info.sort((a, b) => (a.c[0] + a.c[1] + a.c[2]) - (b.c[0] + b.c[1] + b.c[2]));   // de atrás hacia delante
+    info.sort((a, b) => (a.c[0] + a.c[1] + a.c[2]) - (b.c[0] + b.c[1] + b.c[2]));
     const ctr = [0, 1, 2].map(j => info.reduce((s, f) => s + f.c[j], 0) / info.length);
     const maxD = Math.max(...info.flatMap(f => f.dims));
-    const minR = 0.012 * maxD, EXP = 0.22;
-    const nNombres = new Set(info.map(f => f.nombre)).size;
+    const EXP = 0.22, E = 0.1 * maxD, nNombres = new Set(info.map(f => f.nombre)).size;
     const ejeMas = (dims, obj, idxs) => idxs.reduce((b, j) => Math.abs(dims[j] - obj) < Math.abs(dims[b] - obj) ? j : b, idxs[0]);
-    // salida: solo sobre el eje del grosor de la pieza, hacia el exterior del módulo
+    // salida solo sobre el eje del grosor, hacia el exterior del módulo
     const salidaDe = f => { const ti = ejeMas(f.dims, Math.min(...f.dims), [0, 1, 2]), s = f.c[ti] >= ctr[ti] ? 1 : -1, v = [0, 0, 0]; v[ti] = s * EXP * maxD; return { ti, s, v }; };
     const desplazar = (f, v) => ({ dims: f.dims, lo: f.lo.map((q, j) => q + v[j]), hi: f.hi.map((q, j) => q + v[j]), c: f.c.map((q, j) => q + v[j]) });
     const caras = g => [[[g.hi[0], g.lo[1], g.lo[2]], [g.hi[0], g.hi[1], g.lo[2]], [g.hi[0], g.hi[1], g.hi[2]], [g.hi[0], g.lo[1], g.hi[2]]],
                         [[g.lo[0], g.hi[1], g.lo[2]], [g.hi[0], g.hi[1], g.lo[2]], [g.hi[0], g.hi[1], g.hi[2]], [g.lo[0], g.hi[1], g.hi[2]]],
                         [[g.lo[0], g.lo[1], g.hi[2]], [g.hi[0], g.lo[1], g.hi[2]], [g.hi[0], g.hi[1], g.hi[2]], [g.lo[0], g.hi[1], g.hi[2]]]];
-    // límites de la escena (incluye la explosión y las cotas) para usar la misma escala en todos los pasos
     let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
-    const E = 0.1 * maxD;
     info.forEach(f => [[0, 0, 0], salidaDe(f).v].forEach(v => {
       const g = desplazar(f, v);
       for (let m = 0; m < 8; m++) { const q = [0, 1, 2].map(j => (m >> j) & 1 ? g.hi[j] + E : g.lo[j] - E), p = pr(q[0], q[1], q[2]); mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); }
@@ -9868,67 +9867,84 @@ const Editor = (function () {
     const kS = Math.min((W0 - 2 * PX) / Math.max(mxx - mnx, 1), (H0 - 2 * PY) / Math.max(mxy - mny, 1));
     const ox = PX + ((W0 - 2 * PX) - (mxx - mnx) * kS) / 2, oy = PY + ((H0 - 2 * PY) - (mxy - mny) * kS) / 2;
     const P3 = p => { const q = pr(p[0], p[1], p[2]); return [ox + (q[0] - mnx) * kS, oy + (q[1] - mny) * kS]; };
-    // anillo de puntos (circunferencia o rectángulo) sobre una cara, desplazado dep a lo largo del eje ti
-    const anillo = (cen, ti, ka, kb, circ, r, hA, hB, dep) => {
-      const c = cen.slice(); c[ti] += dep;
-      if (circ) return Array.from({ length: 28 }, (_, t) => { const a = t / 28 * 2 * Math.PI, q = c.slice(); q[ka] += r * Math.cos(a); q[kb] += r * Math.sin(a); return q; });
-      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s1, s2]) => { const q = c.slice(); q[ka] += s1 * hA; q[kb] += s2 * hB; return q; });
+    // ---- vectores ----
+    const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+    const unit = v => { const L = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / L, v[1] / L, v[2] / L]; };
+    const eje = i => [0, 1, 2].map(j => j === i ? 1 : 0);
+    const V = unit([1, 1, 1]), LUZ = unit([0.35, 0.8, 0.5]);
+    const nrm3 = (a, b, c) => { const u = sub(b, a), v = sub(c, a); return unit([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]); };
+    const sombra = n => { const k = Math.abs(n[0] * LUZ[0] + n[1] * LUZ[1] + n[2] * LUZ[2]), v = 0.5 + 0.42 * k; return [v, v * 0.995, v * 0.98]; };
+    // prisma (cilindro o rectángulo) entre t0 y t1 sobre el eje ax; sus normales son hacia fuera (flip las invierte)
+    const anillo = (c, ax, ka, kb, forma, t, r, hA, hB) => {
+      const base = add(c, mul(ax, t));
+      if (forma === "circ") return Array.from({ length: 18 }, (_, i) => { const a = i / 18 * 2 * Math.PI; return add(base, add(mul(ka, r * Math.cos(a)), mul(kb, r * Math.sin(a)))); });
+      return [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([s1, s2]) => add(base, add(mul(ka, s1 * hA), mul(kb, s2 * hB))));
     };
-    // prisma (agujero, ranura, cilindro): dos anillos unidos por aristas; el anillo de fondo va discontinuo si no se ve
-    const prisma = (ops, F3, B3, circ, P, vF, vB) => {
-      const Fp = F3.map(P), Bp = B3.map(P), n = Fp.length;
-      ops.push({ t: "P", pts: Fp, cerr: true, trazo: vF ? "A" : "H" });
-      ops.push({ t: "P", pts: Bp, cerr: true, trazo: vB ? "A" : "H" });
-      if (!vF) return;
-      let idx = [0, 1, 2, 3];
-      if (circ) {   // contorno aparente: los dos puntos del círculo más alejados en la dirección perpendicular a la profundidad
-        const cx = Fp.reduce((s, q) => s + q[0], 0) / n, cy = Fp.reduce((s, q) => s + q[1], 0) / n;
-        const bx = Bp.reduce((s, q) => s + q[0], 0) / n - cx, by = Bp.reduce((s, q) => s + q[1], 0) / n - cy;
-        if (Math.hypot(bx, by) < 1e-6) idx = [0, Math.floor(n / 2)];
-        else { const nx = -by, ny = bx; let imax = 0, imin = 0; Fp.forEach((q, i) => { const v = (q[0] - cx) * nx + (q[1] - cy) * ny; if (v > (Fp[imax][0] - cx) * nx + (Fp[imax][1] - cy) * ny) imax = i; if (v < (Fp[imin][0] - cx) * nx + (Fp[imin][1] - cy) * ny) imin = i; }); idx = [imax, imin]; }
+    const prisma = (c, ax, ka, kb, forma, r, hA, hB, t0, t1, opt) => {
+      const F = anillo(c, ax, ka, kb, forma, t0, r, hA, hB), B = anillo(c, ax, ka, kb, forma, t1, r, hA, hB), n = F.length, tris = [];
+      const sg = opt.flip ? -1 : 1, cull = !!opt.cull, mid = (t0 + t1) / 2;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, m4 = mul(add(add(F[i], F[j]), add(B[i], B[j])), 0.25);
+        const nn = unit(mul(sub(m4, add(c, mul(ax, mid))), sg));
+        tris.push({ p: [F[i], F[j], B[j]], n: nn, cull }, { p: [F[i], B[j], B[i]], n: nn, cull });
       }
-      idx.forEach(i => ops.push({ t: "P", pts: [Fp[i], Bp[i]], cerr: false, trazo: "A" }));
+      const cap = (P, ct, nn) => { for (let i = 0; i < n; i++) { const j = (i + 1) % n; tris.push({ p: [ct, P[i], P[j]], n: nn, cull }); } };
+      if (opt.capF) cap(F, add(c, mul(ax, t0)), unit(mul(ax, -sg)));
+      if (opt.capB) cap(B, add(c, mul(ax, t1)), unit(mul(ax, sg)));
+      return tris;
     };
-    // marcas de cara (tarugo, cazoleta, tornillo) y de vaciado (ranura, fresado): centro, eje, sentido hacia el material y profundidad
-    const marcasDe = f => (marcas || []).filter(mk => mk.nombre === f.nombre && ((mk.x != null && mk.y != null && mk.z == null && mk.esp != null) || (Array.isArray(mk.lp) && Array.isArray(mk.ld))));
+    // malla de modelo cargado (Modelos3D): su eje largo va sobre el eje de la perforación; el diámetro se ajusta al de la marca
+    const mallaModelo = (mm, c, ax, ka, kb, d, t0) => {
+      const geo = mm.geo, b = window.Modelos3D.caja(geo), dm = b.d, A = [0, 1, 2].reduce((p, q) => dm[q] > dm[p] ? q : p, 0);
+      const B = [0, 1, 2].find(q => q !== A), Cc = [0, 1, 2].find(q => q !== A && q !== B);
+      const dg = Math.max(dm[B], dm[Cc]) || 1, s = d ? d / dg : 1, cB = (b.mn[B] + b.mx[B]) / 2, cC = (b.mn[Cc] + b.mx[Cc]) / 2;
+      const all = [];
+      for (let i = 0; i + 8 < geo.length; i += 9) {
+        const p = [0, 1, 2].map(k => { const v = [geo[i + 3 * k], geo[i + 3 * k + 1], geo[i + 3 * k + 2]]; return add(add(c, mul(ax, t0 + (v[A] - b.mn[A]))), add(mul(ka, (v[B] - cB) * s), mul(kb, (v[Cc] - cC) * s))); });
+        all.push({ p, n: nrm3(p[0], p[1], p[2]), cull: false });
+      }
+      const stride = Math.max(1, Math.ceil(all.length / 350));
+      return all.filter((_, i) => i % stride === 0);
+    };
+    const modeloPara = tipo => {
+      const M3 = window.Modelos3D;
+      if (!M3 || !M3.LIB || !M3.LIB.items || !M3.LIB.items.length) return null;
+      const t = { tarugo: "tarugo", tornillo: "tornillo", cazoleta: "bisagra" }[tipo];
+      return t ? M3.para(t, null, null, null) : null;
+    };
+    // herraje de una perforación: modelo cargado o forma sencilla 3D
+    const herrajeDe = (cv) => {
+      const ax = mul(eje(cv.ti), cv.into), ka = eje(cv.ka), kb = eje(cv.kb);
+      if (cv.tipo === "ranura" || cv.tipo === "fresado") return [];
+      const mm = modeloPara(cv.tipo);
+      if (mm && mm.geo) return mallaModelo(mm, cv.cen, ax, ka, kb, cv.d, cv.tipo === "cazoleta" ? 0 : -Math.min(cv.prof * 0.25, 3));
+      if (cv.tipo === "cazoleta") return [];
+      const prot = cv.tipo === "tarugo" ? Math.min(cv.prof * 0.25, 3) : 0;
+      const t = prisma(cv.cen, ax, ka, kb, "circ", cv.d / 2, 0, 0, -prot, cv.prof, { capF: true, cull: true });
+      if (cv.tipo === "tornillo") t.push(...prisma(cv.cen, ax, ka, kb, "circ", cv.d * 0.9, 0, 0, -cv.d * 0.45, 0, { capF: true, cull: true }));
+      return t;
+    };
+    // marcas de cara (tarugo, tornillo, cazoleta) y de vaciado (ranura, fresado): centro, eje, sentido y medidas
+    const marcasDe = f => (marcas || []).filter(mk => mk.nombre === f.nombre && mk.x != null && mk.y != null && mk.z == null && mk.esp != null);
     const cavidadDe = (g, mk) => {
-      const esPoza = Array.isArray(mk.lp) && Array.isArray(mk.ld);
-      let ti, ka, kb, cen, into, vis, circ = true, rect = false;
-      if (esPoza) {
-        ti = mk.ld.findIndex(v => Number(v) !== 0); if (ti < 0) ti = 2;
-        const rest = [0, 1, 2].filter(j => j !== ti); ka = rest[0]; kb = rest[1];
-        cen = [0, 1, 2].map(j => g.lo[j] + Number(mk.lp[j] || 0));
-        into = Math.sign(Number(mk.ld[ti])) || -1; vis = into < 0;
-        circ = mk.tipo === "fresado" && mk.forma === "circ";
-      } else {
-        const cara2 = /2/.test(mk.cara || "");
-        ti = ejeMas(g.dims, Number(mk.esp), [0, 1, 2]);
-        const rest = [0, 1, 2].filter(j => j !== ti);
-        // ranura o vaciado rectangular: su lado mayor va sobre el lado mayor de la cara
-        rect = (mk.tipo === "ranura" || mk.tipo === "fresado") && mk.lx != null && mk.ly != null && mk.forma !== "circ";
-        if (rect) { ka = rest.slice().sort((a, b) => g.dims[b] - g.dims[a])[0]; kb = rest.find(j => j !== ka); }
-        else { ka = ejeMas(g.dims, Number(mk.largo), rest); kb = rest.find(j => j !== ka); }
-        cen = g.lo.slice(); cen[ti] = cara2 ? g.hi[ti] : g.lo[ti]; cen[ka] = g.lo[ka] + Number(mk.x); cen[kb] = g.lo[kb] + Number(mk.y);
-        into = cara2 ? -1 : 1; vis = cara2;
-        circ = !rect;
-      }
+      const cara2 = /2/.test(mk.cara || "");
+      const ti = ejeMas(g.dims, Number(mk.esp), [0, 1, 2]), rest = [0, 1, 2].filter(j => j !== ti);
+      const rect = (mk.tipo === "ranura" || mk.tipo === "fresado") && mk.lx != null && mk.ly != null && mk.forma !== "circ";
+      let ka, kb;
+      if (rect) { ka = rest.slice().sort((a, b) => g.dims[b] - g.dims[a])[0]; kb = rest.find(j => j !== ka); }
+      else { ka = ejeMas(g.dims, Number(mk.largo), rest); kb = rest.find(j => j !== ka); }
+      const cen = g.lo.slice(); cen[ti] = cara2 ? g.hi[ti] : g.lo[ti]; cen[ka] = g.lo[ka] + Number(mk.x); cen[kb] = g.lo[kb] + Number(mk.y);
       const d = Number(mk.d) || 8, prof = Math.min(Number(mk.prof) || 10, g.dims[ti]);
-      const rs = Array.isArray(mk.rs) ? mk.rs.map(Number) : [d, d, d];
-      const hA = rect && !esPoza ? Math.max(Number(mk.lx) / 2, minR) : Math.max((rs[ka] || d) / 2, minR), hB = rect && !esPoza ? Math.max(Number(mk.ly) / 2, minR) : Math.max((rs[kb] || d) / 2, minR);
-      const dim = circ ? `Ø${fz(d)}` : `${fz(mk.lx != null ? Number(mk.lx) : hA * 2)} × ${fz(mk.ly != null ? Number(mk.ly) : hB * 2)}`;
-      return { ti, ka, kb, cen, into, vis, circ, d, prof, dim, tipo: mk.tipo, r: Math.max(d / 2, minR), hA, hB };
+      const ancho = rect ? Number(mk.ly) : d, largo = rect ? Number(mk.lx) : d;
+      const into = cara2 ? -1 : 1;
+      return { ti, ka, kb, cen, into, vis: cara2, rect, forma: rect ? "rect" : "circ", d, ancho, largo, prof, T: g.dims[ti], tipo: mk.tipo,
+               r: Math.max(d / 2, 0.05), hA: Math.max(largo / 2, 0.05), hB: Math.max(ancho / 2, 0.05), dim: rect ? `${fz(largo)} × ${fz(ancho)}` : `Ø${fz(d)}` };
     };
-    const cavOps = (cv, ops) => {
-      const F3 = anillo(cv.cen, cv.ti, cv.ka, cv.kb, cv.circ, cv.r, cv.hA, cv.hB, 0);
-      const B3 = anillo(cv.cen, cv.ti, cv.ka, cv.kb, cv.circ, cv.r, cv.hA, cv.hB, cv.into * cv.prof);
-      prisma(ops, F3, B3, cv.circ, P3, cv.vis, false);
-    };
-    // cotas de la pieza que se monta (longitud, altura y profundidad), en las aristas, con marcas de 45°
+    // ---- paso a paso: grupos por pieza ordenados por profundidad; las piezas que salen van al final ----
     const cotasOps = (g, out) => {
       const e = 0.1 * maxD;
       for (let j = 0; j < 3; j++) {
-        const a = (j + 1) % 3;
-        const A0 = g.lo.slice(); A0[a] -= e;
+        const a = (j + 1) % 3, A0 = g.lo.slice(); A0[a] -= e;
         const A1 = A0.slice(); A1[j] = g.hi[j];
         const E0 = g.lo.slice(), E1 = g.lo.slice(); E1[j] = g.hi[j];
         const pA0 = P3(A0), pA1 = P3(A1), P0 = P3(E0), P1 = P3(E1);
@@ -9939,45 +9955,76 @@ const Editor = (function () {
         out.push({ t: "T", x: mid[0] - txt.length * 1.7, y: mid[1], h: 6.5, s: txt });
       }
     };
-    // triedro de ejes del mundo (X, Y, Z) en la esquina inferior izquierda
     const triedro = () => {
       const o = [PX + 6, PY + 6], L = 34, dirs = [[C, -S], [0, 1], [-C, -S]], ops = [];
       dirs.forEach((v, j) => { const e = [o[0] + v[0] * L, o[1] + v[1] * L]; ops.push({ t: "P", pts: [o, e], cerr: false, trazo: "A" }); ops.push({ t: "T", x: e[0] + (j === 2 ? -9 : 2), y: e[1] + (j === 1 ? 2 : -4), h: 7.5, s: EJES[j], neg: true }); });
       return ops;
     };
+    const triPoly = t => ({ t: "P", pts: t.p.map(P3), cerr: true, relleno: true, col: sombra(t.n), trazo: "N" });
     function hoja(curSet, visSet, montaje, detalle) {
-      const out = [], lista = [];
+      const grupos = [], lista = [];
       let num = 0, sal = null;
       info.forEach(f => {
         if (!visSet.has(f.nombre)) return;
         const en = curSet.has(f.nombre), explo = en && montaje;
         const s0 = explo ? salidaDe(f) : null, g = explo ? desplazar(f, s0.v) : f;
-        if (explo) { sal = EJES[s0.ti]; caras(f).forEach(c => out.push({ t: "P", pts: c.map(P3), cerr: true, trazo: "H" })); }   // posición final: discontinua
-        caras(g).forEach(c => out.push({ t: "P", pts: c.map(P3), cerr: true, relleno: en ? "b" : "g", trazo: en ? "A" : "P" }));
+        if (explo) sal = EJES[s0.ti];
+        const items = [];
+        caras(g).forEach(c => items.push({ t: "P", pts: c.map(P3), cerr: true, relleno: en ? "b" : "g", trazo: en ? "A" : "P" }));
         marcasDe(f).forEach(mk => {
           const cv = cavidadDe(g, mk);
-          cavOps(cv, out);
-          if (en && detalle) {   // número junto al agujero (sin guías diagonales) y su lista en el panel
-            num++; const q = P3(cv.cen);
-            out.push({ t: "P", pts: Array.from({ length: 20 }, (_, t) => [q[0] + 13 + 6 * Math.cos(t / 20 * 2 * Math.PI), q[1] + 13 + 6 * Math.sin(t / 20 * 2 * Math.PI)]), cerr: true, trazo: "C" });
-            out.push({ t: "T", x: q[0] + 10.4, y: q[1] + 10.4, h: 6.5, s: String(num), neg: true });
+          if (!cv.vis) return;   // perforación en la cara oculta: no se ve
+          const ax = mul(eje(cv.ti), cv.into), ka = eje(cv.ka), kb = eje(cv.kb);
+          // cavidad: paredes interiores visibles y fondo oscuro
+          prisma(cv.cen, ax, ka, kb, cv.forma, cv.r, cv.hA, cv.hB, 0, cv.prof, { flip: true, capB: true, cull: true })
+            .sort((a, b) => (a.p[0][0] + a.p[0][1] + a.p[0][2]) - (b.p[0][0] + b.p[0][1] + b.p[0][2]))
+            .forEach(t => { if (!t.cull || t.n[0] * V[0] + t.n[1] * V[1] + t.n[2] * V[2] > 0) items.push(triPoly(Object.assign({}, t, { n: t.n }))); });
+          // herraje (tarugo, tornillo o modelo cargado): 3D sombreado dentro de la perforación
+          herrajeDe(cv).filter(t => !t.cull || t.n[0] * V[0] + t.n[1] * V[1] + t.n[2] * V[2] > 0)
+            .sort((a, b) => (a.p[0][0] + a.p[0][1] + a.p[0][2]) - (b.p[0][0] + b.p[0][1] + b.p[0][2]))
+            .forEach(t => items.push(triPoly(t)));
+          if (en && detalle) {   // profundidad: cota a lo largo del eje de la perforación, con su valor
+            const F = P3(cv.cen), B = P3(add(cv.cen, mul(ax, cv.prof))), dx = B[0] - F[0], dy = B[1] - F[1], L = Math.hypot(dx, dy) || 1;
+            const off = [-dy / L * 9, dx / L * 9], F2 = [F[0] + off[0], F[1] + off[1]], B2 = [B[0] + off[0], B[1] + off[1]];
+            items.push({ t: "P", pts: [F, F2], cerr: false, trazo: "C" }, { t: "P", pts: [B, B2], cerr: false, trazo: "C" }, { t: "P", pts: [F2, B2], cerr: false, trazo: "C" });
+            items.push({ t: "T", x: (F2[0] + B2[0]) / 2 + 3, y: (F2[1] + B2[1]) / 2 - 2, h: 6.5, s: `P${fz(cv.prof)}` });
+            num++;
+            items.push({ t: "P", pts: Array.from({ length: 16 }, (_, t) => [F[0] - 12 + 6 * Math.cos(t / 16 * 2 * Math.PI), F[1] + 12 + 6 * Math.sin(t / 16 * 2 * Math.PI)]), cerr: true, trazo: "C" });
+            items.push({ t: "T", x: F[0] - 14.4, y: F[1] + 10.4, h: 6.5, s: String(num), neg: true });
             lista.push({ n: num, s: `${ETQ[cv.tipo] || cv.tipo} ${cv.dim} · prof. ${fz(cv.prof)} — ${f.nombre}` });
           }
         });
-        if (en && detalle) cotasOps(g, out);
-        if (explo) {   // flecha de montaje: sobre el mismo eje de salida
+        if (en && detalle) cotasOps(g, items);
+        if (explo) {   // flecha de montaje sobre el mismo eje de salida
           const cf = f.c.slice(); cf[s0.ti] = s0.s > 0 ? f.hi[s0.ti] : f.lo[s0.ti];
           const cs = cf.map((q, j) => q + s0.v[j]);
           const a = P3(cs), b = P3(cf), dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
           const bx = b[0] - ux * 6, by = b[1] - uy * 6;
-          out.push({ t: "P", pts: [a, [bx, by]], cerr: false, trazo: "F" }, { t: "P", pts: [[bx - uy * 2.6, by + ux * 2.6], b, [bx + uy * 2.6, by - ux * 2.6]], cerr: false, trazo: "F" });
+          items.push({ t: "P", pts: [a, [bx, by]], cerr: false, trazo: "F" }, { t: "P", pts: [[bx - uy * 2.6, by + ux * 2.6], b, [bx + uy * 2.6, by - ux * 2.6]], cerr: false, trazo: "F" });
         }
+        grupos.push({ key: explo ? 1e9 : (g.lo[0] + g.lo[1] + g.lo[2] + g.hi[0] + g.hi[1] + g.hi[2]) / 2, items });
       });
+      grupos.sort((a, b) => a.key - b.key);
+      const out = grupos.flatMap(g => g.items);
       out.push(...triedro());
-      if (sal) out.push({ t: "T", x: PX + 48, y: PY + 8, h: 7, s: `Explosión solo sobre el eje ${sal} (salida de la pieza)` });
+      if (sal) out.push({ t: "T", x: PX + 48, y: PY + 8, h: 7, s: `Salida de la pieza solo sobre el eje ${sal}` });
       return { ops: out, lista, sal };
     }
-    // herrajes del paso dibujados en isométrico (tarugo, tornillo, cazoleta u otro)
+    // ---- detalle a escala real: corte de la perforación o ranura (mm → pt), con su Ø/ancho y profundidad ----
+    const corteDe = cv => {
+      const k = Math.min(70 / Math.max(cv.T, 1), 52 / Math.max(cv.ancho * 3.2, 1)), ops = [], X = 16, Y = 18;
+      const Wb = Math.max(cv.ancho * 3.2, cv.T * 0.8), wB = Wb * k, hB2 = cv.T * k;
+      ops.push({ t: "P", pts: [[X, Y], [X + wB, Y], [X + wB, Y + hB2], [X, Y + hB2]], cerr: true, relleno: "g", trazo: "A" });
+      const cx = X + wB / 2, hw = cv.ancho * k / 2, pr2 = cv.prof * k;
+      ops.push({ t: "P", pts: [[cx - hw, Y + hB2], [cx - hw, Y + hB2 - pr2], [cx + hw, Y + hB2 - pr2], [cx + hw, Y + hB2]], cerr: false, trazo: "A" });
+      ops.push({ t: "P", pts: [[cx - hw, Y + hB2 - pr2], [cx + hw, Y + hB2 - pr2]], cerr: false, trazo: "A" });
+      if (cv.tipo === "tarugo") ops.push({ t: "P", pts: [[cx - hw + 0.8, Y + hB2 + 3], [cx - hw + 0.8, Y + hB2 - pr2], [cx + hw - 0.8, Y + hB2 - pr2], [cx + hw - 0.8, Y + hB2 + 3]], cerr: true, relleno: "g", trazo: "A" });
+      ops.push({ t: "T", x: cx - 12, y: Y + hB2 + 6, h: 6.5, s: cv.rect ? `${fz(cv.ancho)} mm` : `Ø${fz(cv.d)}` });
+      ops.push({ t: "T", x: X + wB + 4, y: Y + hB2 - pr2 / 2 - 2, h: 6.5, s: `P${fz(cv.prof)}` });
+      ops.push({ t: "T", x: X - 14, y: Y + hB2 / 2 - 2, h: 6.5, s: `T${fz(cv.T)}` });
+      return { ops, w: wB + 40, h: hB2 + 32, label: `${ETQ[cv.tipo] || cv.tipo} ${cv.dim} · prof. ${fz(cv.prof)}` };
+    };
+    // ---- herrajes 3D (sombreados) para el panel: forma sencilla o modelo cargado ----
     const skDe = herrs => {
       const res = [], vistos = new Set();
       (herrs || []).forEach(h => {
@@ -9986,19 +10033,22 @@ const Editor = (function () {
         const dm = /Ø\s*([\d.,]+)/.exec(n), lm = /[xX×]\s*([\d.,]+)/.exec(n);
         const dia = dm ? Number(dm[1].replace(",", ".")) : (/tornillo|tirafondo/i.test(n) ? 4 : 8);
         const lar = lm ? Number(lm[1].replace(",", ".")) : dia * 3;
-        const P = p => pr(p[0], p[1], p[2]), ops = [];
-        const ring = (c, ax, r, dl) => { const o1 = (ax + 1) % 3, o2 = (ax + 2) % 3; return Array.from({ length: 24 }, (_, t) => { const a = t / 24 * 2 * Math.PI, q = c.slice(); q[o1] += r * Math.cos(a); q[o2] += r * Math.sin(a); q[ax] += dl; return q; }); };
-        const cil = (c, r, len, vF, vB) => { const F3 = ring(c, 1, r, 0), B3 = ring(c, 1, r, len); prisma(ops, F3, B3, true, P, vF, vB); };
-        if (/cazoleta|bisagra/i.test(n)) cil([0, 0, 0], 17.5, 12, true, true);
-        else if (/tornillo|tirafondo/i.test(n)) { cil([0, 0, 0], dia * 0.8, dia * 0.5, true, true); cil([0, dia * 0.5, 0], dia / 2, lar, true, true); }
-        else cil([0, 0, 0], dia / 2, lar, true, true);
-        // ajuste a la caja del dibujo (88 × 46)
-        const pts = ops.flatMap(o => o.pts || []);
+        const tipo = /tornillo|tirafondo/i.test(n) ? "tornillo" : /cazoleta|bisagra/i.test(n) ? "cazoleta" : "tarugo";
+        const ax = [0, 1, 0], ka = [1, 0, 0], kb = [0, 0, 1];
+        let tris;
+        const mm = modeloPara(tipo);
+        if (mm && mm.geo) tris = mallaModelo(mm, [0, 0, 0], ax, ka, kb, dia, 0);
+        else if (tipo === "tornillo") tris = [...prisma([0, 0, 0], ax, ka, kb, "circ", dia / 2, 0, 0, 0, lar, { capB: true, capF: true, cull: true }), ...prisma([0, 0, 0], ax, ka, kb, "circ", dia * 0.9, 0, 0, -dia * 0.45, 0, { capF: true, capB: true, cull: true })];
+        else if (tipo === "cazoleta") tris = prisma([0, 0, 0], ax, ka, kb, "circ", 17.5, 0, 0, 0, 12, { capF: true, capB: true, cull: true });
+        else tris = prisma([0, 0, 0], ax, ka, kb, "circ", dia / 2, 0, 0, 0, lar, { capF: true, capB: true, cull: true });
+        const vis = tris.filter(t => !t.cull || t.n[0] * V[0] + t.n[1] * V[1] + t.n[2] * V[2] > 0).sort((a, b) => (a.p[0][0] + a.p[0][1] + a.p[0][2]) - (b.p[0][0] + b.p[0][1] + b.p[0][2]));
+        const iso = vis.map(t => ({ p: t.p.map(q => pr(q[0], q[1], q[2])), n: t.n }));
+        const pts = iso.flatMap(t => t.p);
         const x0 = Math.min(...pts.map(q => q[0])), x1 = Math.max(...pts.map(q => q[0])), y0 = Math.min(...pts.map(q => q[1])), y1 = Math.max(...pts.map(q => q[1]));
-        const s = Math.min(84 / Math.max(x1 - x0, 1), 42 / Math.max(y1 - y0, 1)), tx = 2 + (84 - (x1 - x0) * s) / 2, ty = 2 + (42 - (y1 - y0) * s) / 2;
-        ops.forEach(o => { o.pts = o.pts.map(q => [tx + (q[0] - x0) * s, ty + (q[1] - y0) * s]); });
-        const label = /Ø|x|X|×/.test(n) ? n : n;
-        res.push({ ops, label: label.length > 24 ? label.slice(0, 23) + "…" : label, q: h.q });
+        const s = Math.min(84 / Math.max(x1 - x0, 1), 50 / Math.max(y1 - y0, 1)), tx = 4 + (84 - (x1 - x0) * s) / 2, ty = 4 + (50 - (y1 - y0) * s) / 2;
+        const ops = iso.map(t => ({ t: "P", pts: t.p.map(q => [tx + (q[0] - x0) * s, ty + (q[1] - y0) * s]), cerr: true, relleno: true, col: sombra(t.n), trazo: "N" }));
+        const label = dm || lm ? `${n.length > 26 ? n.slice(0, 25) + "…" : n}` : n;
+        res.push({ ops, label, q: h.q });
       });
       return res;
     };
@@ -10006,7 +10056,14 @@ const Editor = (function () {
     const general = hoja(todos, todos, false, false);
     return {
       w: W0, h: H0, general: general.ops,
-      pasos: pasos.map(p => { const mont = p.cur.length > 0 && p.cur.length < nNombres; const r = hoja(new Set(p.cur), new Set(p.vis), mont, true); return { ops: r.ops, lista: r.lista, sal: r.sal, sk: skDe(p.herr || []) }; })
+      pasos: pasos.map(p => {
+        const mont = p.cur.length > 0 && p.cur.length < nNombres;
+        const r = hoja(new Set(p.cur), new Set(p.vis), mont, true);
+        const cortes = [];
+        const vistos = new Set();
+        info.filter(f => p.cur.includes(f.nombre)).forEach(f => marcasDe(f).forEach(mk => { const cv = cavidadDe(f, mk); const k = cv.tipo + "|" + cv.dim + "|" + cv.prof; if (!vistos.has(k) && cortes.length < 2) { vistos.add(k); cortes.push(corteDe(cv)); } }));
+        return { ops: r.ops, lista: r.lista, sal: r.sal, sk: skDe(p.herr || []), cortes };
+      })
     };
   }
   // DXF del plano de ensamble: mismo dibujo que el PDF, en capas. Unidades = mm de la hoja (250 × 126 por dibujo).
@@ -10017,12 +10074,14 @@ const Editor = (function () {
     const CAPA = { A: "ACTUAL", P: "PREVIA", H: "OCULTO", D: "OCULTO", C: "AMPLIACION", F: "FLECHA" };
     const ok = pts => pts.every(q => isFinite(q[0]) && isFinite(q[1]));
     const linea = (pts, cerr, capa) => { capas.add(capa); P(0, "LWPOLYLINE"); P(8, capa); P(100, "AcDbEntity"); P(100, "AcDbPolyline"); P(90, pts.length); P(70, cerr ? 1 : 0); pts.forEach(q => { P(10, fn(q[0])); P(20, fn(q[1])); }); };
-    const solido = pts => { capas.add("RELLENO"); const q = [pts[0], pts[1], pts[3], pts[2]]; P(0, "SOLID"); P(8, "RELLENO"); P(62, 7); P(420, 16777215); q.forEach((v, i) => { P(10 + i, fn(v[0])); P(20 + i, fn(v[1])); }); };
+    const solido = (pts, col) => { capas.add("RELLENO"); const q = [pts[0], pts[1], pts[3], pts[2]], c24 = col ? (Math.round(col[0] * 255) << 16) | (Math.round(col[1] * 255) << 8) | Math.round(col[2] * 255) : 16777215; P(0, "SOLID"); P(8, "RELLENO"); P(62, 7); P(420, c24); q.forEach((v, i) => { P(10 + i, fn(v[0])); P(20 + i, fn(v[1])); }); };
     const texto = (x, y, h, s) => { capas.add("TEXTO"); P(0, "TEXT"); P(8, "TEXTO"); P(10, fn(x)); P(20, fn(y)); P(30, 0); P(40, fn(h)); P(1, ascii(s)); };
     const dibujar = (prims, ox, oy) => (prims || []).forEach(p => {
       if (p.t === "T") { texto(ox + p.x, oy + p.y, p.h, p.s); return; }
       const pts = p.pts.map(q => [q[0] + ox, q[1] + oy]); if (!ok(pts)) return;
-      if (p.relleno && pts.length === 4) solido(pts);
+      if (p.relleno && pts.length === 4) solido(pts, p.col);
+      else if (p.relleno && pts.length === 3) solido([pts[0], pts[1], pts[2], pts[2]], p.col);
+      if (p.trazo === "N") return;
       linea(pts, p.cerr, CAPA[p.trazo] || "ACTUAL");
     });
     let fila = 0;
