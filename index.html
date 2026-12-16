@@ -6118,7 +6118,33 @@ const DespEscena = (function () {
   // ---------- PLANO DE MECANIZADOS: una hoja (dos páginas) por pieza distinta, con sus 6 caras acotadas ----------
   // Cara 1 y Cara 2 (largo × ancho), cantos L1, L2 (largo × espesor) y A1, A2 (ancho × espesor).
   // Cotas de ordenadas: X desde el canto A2, Y desde el canto L2, Z (en cantos) desde la Cara 2. Todo en mm.
-  // ---------- plano de ensamble: estilo hoja de instrucciones (pasos numerados, cantidades, herrajes, letras de pieza) ----------
+  // ---------- plano de ensamble: pasos numerados con vista isométrica por paso (estilo hoja de instrucciones) ----------
+  // pasos del módulo: texto, etiquetas de cantidad, piezas en color («cur») y piezas visibles («vis») en cada paso
+  function pasosDeModulo(d, m) {
+    const piezasMod = d.materiales.flatMap(mt => mt.filas.filter(f => f.modulo === m.nombre));
+    const LET = "ABCDEFGHJKLMNPQRSTUVWXYZ", letraDe = i => i < LET.length ? LET[i] : LET[Math.floor(i / LET.length) - 1] + LET[i % LET.length];
+    const letra = piezasMod.map((f, i) => letraDe(i));
+    const idx = re => piezasMod.map((f, i) => re.test(f.pieza || "") ? letra[i] : null).filter(Boolean);
+    const nom = re => [...new Set(piezasMod.filter(f => re.test(f.pieza || "")).map(f => f.pieza))];
+    const RX = { costados: /costado/i, base: /base|techo|tapa|superior|inferior/i, fondo: /fondo|respaldo/i, entre: /entrepa|divisor/i, frentes: /puerta|frente|caj/i };
+    const todos = [...new Set(piezasMod.map(f => f.pieza))];
+    const lst = a => a.join(", "), mec = (d.mecanizados || []).filter(t => t.modulo === m.nombre), cont = t => mec.filter(x => x.tipo === t).length;
+    const herr = m.herrajes || [], pasos = [];
+    let inst = [];   // piezas ya colocadas en pasos anteriores
+    pasos.push({ t: "Verifica las piezas contra la tabla de abajo: cada letra es una pieza con su Nº.", badges: [`x${piezasMod.reduce((a, f) => a + (f.unidad || 1), 0)} piezas`], cur: todos, vis: todos });
+    if (mec.length) pasos.push({ t: "Mecaniza las piezas según el plano de mecanizados (tarugos, cazoletas, tornillos y ranuras).", badges: [["tarugo", "Tarugo"], ["cazoleta", "Cazoleta"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado"]].filter(([k]) => cont(k)).map(([k, n]) => `x${cont(k)} ${n}`), cur: [], vis: todos });
+    const C = idx(RX.costados), B = idx(RX.base);
+    if (C.length || B.length) { const cur = [...new Set([...nom(RX.costados), ...nom(RX.base)])]; inst = [...inst, ...cur]; pasos.push({ t: `Une ${C.length ? lst(C) : "los costados"} con ${B.length ? lst(B) : "la base y el techo"} usando tarugos. Comprueba la escuadra midiendo las diagonales.`, badges: [`x${C.length + B.length} ${lst([...C, ...B])}`], cur, vis: [...inst] }); }
+    const F = idx(RX.fondo);
+    if (F.length) { const cur = nom(RX.fondo); inst = [...inst, ...cur]; pasos.push({ t: `Coloca el fondo ${lst(F)} en su ranura y fíjalo cada ~150 mm.`, badges: [`x${F.length} ${lst(F)}`], cur, vis: [...inst] }); }
+    const E = idx(RX.entre);
+    if (E.length) { const cur = nom(RX.entre); inst = [...inst, ...cur]; pasos.push({ t: `Coloca ${lst(E)} sobre sus tarugos o soportes, a la altura del plano.`, badges: [`x${E.length} ${lst(E)}`], cur, vis: [...inst] }); }
+    if (herr.length) pasos.push({ t: "Monta los herrajes indicados en el panel de la derecha.", badges: herr.map(h => `x${Math.round(h.porModulo)} ${h.nombre}`), cur: [], vis: [...inst] });
+    const Fr = idx(RX.frentes);
+    if (Fr.length) { const cur = nom(RX.frentes); inst = [...inst, ...cur]; pasos.push({ t: `Monta ${lst(Fr)}: ajusta bisagras y correderas con una holgura uniforme de 2 mm.`, badges: [`x${Fr.length} ${lst(Fr)}`], cur, vis: [...inst] }); }
+    pasos.push({ t: "Revisa que el módulo quede a escuadra, nivelado y sin holguras; limpia los cantos y entrega con su etiqueta.", badges: [], warn: true, cur: [], vis: todos });
+    return pasos;
+  }
   function pdfEnsamble(d, hojaNombre, imgs) {
     const [pw0, ph0] = HOJAS[hojaNombre] || HOJAS.A4, PW = Math.max(pw0, ph0), PH = Math.min(pw0, ph0), M = 34;
     imgs = imgs || {}; const lista = [], paginas = []; let o = null, y = 0;
@@ -6128,61 +6154,48 @@ const DespEscena = (function () {
     const tri = (x, yy, s2) => { o.push(`1.2 w ${f2(x + s2 / 2)} ${f2(yy + s2)} m ${f2(x)} ${f2(yy)} l ${f2(x + s2)} ${f2(yy)} l h S`); txt(x + s2 / 2 - 2.5, yy + 3, 8, "!", true); };
     const fmt = (n, dec) => (Math.round(n * Math.pow(10, dec)) / Math.pow(10, dec)).toLocaleString("es-CO", { minimumFractionDigits: dec, maximumFractionDigits: dec });
     const envolverTxt = (t, n) => { const out = []; let cur = ""; String(t).split(" ").forEach(w => { if ((cur + " " + w).trim().length > n) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim(); }); if (cur) out.push(cur); return out; };
-    const LET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const letraDe = i => i < LET.length ? LET[i] : LET[Math.floor(i / LET.length) - 1] + LET[i % LET.length];
-    const nueva = titulo => { o = []; paginas.push(o); o.push("0.04 0.04 0.04 rg"); txt(M, PH - M - 6, 11, "VENTERO ESTUDIO · PLANO DE ENSAMBLE", true); o.push("0 g"); txt(M, PH - M - 18, 7.5, "Escena: " + d.escena + (d.proyecto ? "  ·  Proyecto: " + d.proyecto : ""), false); if (titulo) txt(PW - M - anc(titulo, 10, true), PH - M - 6, 10, titulo, true); linea(M, PH - M - 26, PW - M, PH - M - 26, 0.8); y = PH - M - 40; };
+    const LET = "ABCDEFGHJKLMNPQRSTUVWXYZ", letraDe = i => i < LET.length ? LET[i] : LET[Math.floor(i / LET.length) - 1] + LET[i % LET.length];
+    const TOP = PH - M - 40;
+    const nueva = titulo => { o = []; paginas.push(o); o.push("0.04 0.04 0.04 rg"); txt(M, PH - M - 6, 11, "VENTERO ESTUDIO · PLANO DE ENSAMBLE", true); o.push("0 g"); txt(M, PH - M - 18, 7.5, "Escena: " + d.escena + (d.proyecto ? "  ·  Proyecto: " + d.proyecto : ""), false); if (titulo) txt(PW - M - anc(titulo, 10, true), PH - M - 6, 10, titulo, true); linea(M, PH - M - 26, PW - M, PH - M - 26, 0.8); y = TOP; };
+    const imgCaja = (im, x, yTop, w) => { const h = w * im.h / im.w; lista.push(im); o.push(`q ${f2(w)} 0 0 ${f2(h)} ${f2(x)} ${f2(yTop - h)} cm /Im${lista.length - 1} Do Q`); return h; };
     d.listaMod.forEach(m => {
-      nueva("MÓDULO: " + m.nombre);
+      const im = imgs[m.nombre] || {}, pasos = pasosDeModulo(d, m), herr = m.herrajes || [];
       const piezasMod = d.materiales.flatMap(mt => mt.filas.filter(f => f.modulo === m.nombre));
       const letra = piezasMod.map((f, i) => letraDe(i));
-      const idxBy = re => piezasMod.map((f, i) => re.test(f.pieza || "") ? letra[i] : null).filter(Boolean);
-      const lst = arr => arr.join(", ");
-      const mec = (d.mecanizados || []).filter(t => t.modulo === m.nombre);
-      const cont = t => mec.filter(x => x.tipo === t).length;
-      const herr = m.herrajes || [];
-      const costados = idxBy(/costado/i), base = idxBy(/base|techo|tapa|superior|inferior/i), fondo = idxBy(/fondo|respaldo/i), entre = idxBy(/entrepa|divisor/i), frentes = idxBy(/puerta|frente|caj/i);
-      // pasos: texto, etiquetas de cantidad y si lleva advertencia
-      const pasos = [];
-      pasos.push({ t: "Verifica las piezas contra la tabla de abajo: cada letra es una pieza con su Nº.", badges: [`x${piezasMod.reduce((a, f) => a + (f.unidad || 1), 0)} piezas`] });
-      if (mec.length) pasos.push({ t: "Mecaniza las piezas según el plano de mecanizados (tarugos, cazoletas, tornillos y ranuras).", badges: [["tarugo", "Tarugo"], ["cazoleta", "Cazoleta"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado"]].filter(([k]) => cont(k)).map(([k, n]) => `x${cont(k)} ${n}`) });
-      if (costados.length) pasos.push({ t: `Une ${lst(costados)} con ${base.length ? lst(base) : "la base y el techo"} usando tarugos. Comprueba la escuadra midiendo las diagonales.`, badges: [`x${costados.length} ${lst(costados)}`] });
-      if (fondo.length) pasos.push({ t: `Coloca el fondo ${lst(fondo)} en su ranura y fíjalo cada ~150 mm.`, badges: [`x${fondo.length} ${lst(fondo)}`] });
-      if (entre.length) pasos.push({ t: `Coloca ${lst(entre)} sobre sus tarugos o soportes, a la altura del plano.`, badges: [`x${entre.length} ${lst(entre)}`] });
-      if (herr.length) pasos.push({ t: "Monta los herrajes indicados en el panel de la derecha.", badges: herr.map(h => `x${Math.round(h.porModulo)} ${h.nombre}`) });
-      if (frentes.length) pasos.push({ t: `Monta ${lst(frentes)}: ajusta bisagras y correderas con una holgura uniforme de 2 mm.`, badges: [`x${frentes.length} ${lst(frentes)}`] });
-      pasos.push({ t: "Revisa que el módulo quede a escuadra, nivelado y sin holguras; limpia los cantos y entrega con su etiqueta.", badges: [], warn: true });
-      // columnas: pasos (izquierda) · vista 3D (centro) · herrajes (derecha)
-      const xN = M, xT = M + 46, wT = 330, xMid = 430, wMid = 180, xDer = 630, wDer = PW - M - xDer;
-      let yy = y, yTop = y;
+      const xD = 630, wD = PW - M - xD;
+      const barraLateral = () => {   // vista general y panel de herrajes (a la derecha de cada página del módulo)
+        let yL = TOP;
+        if (im.general) yL = TOP - imgCaja(im.general, xD, TOP, wD) - 6;
+        txt(xD, yL, 7, "VISTA GENERAL DEL MÓDULO", true); yL -= 16;
+        txt(xD, yL, 8.5, "HERRAJES PARA ARMADO", true); linea(xD, yL - 4, xD + wD, yL - 4, 0.8); yL -= 18;
+        const items = herr.map(h => ({ q: Math.round(h.porModulo), n: h.nombre || "" }))
+          .concat([["tarugo", "Tarugo de madera"], ["cazoleta", "Cazoleta de bisagra"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado / fresado"]].filter(([k]) => (d.mecanizados || []).some(t => t.modulo === m.nombre && t.tipo === k)).map(([k, n]) => ({ q: (d.mecanizados || []).filter(t => t.modulo === m.nombre && t.tipo === k).length, n })));
+        const cw = wD / 2, chH = 44;
+        items.forEach((it, k) => { const cx = xD + (k % 2) * cw, cy = yL - Math.floor(k / 2) * chH; caja(cx + 2, cy - 14, 36, 13, 0.8); txt(cx + 7, cy - 10.5, 7.5, "x" + it.q, true); envolverTxt(it.n, 20).slice(0, 3).forEach((l, q) => txt(cx + 2, cy - 24 - q * 8, 6.5, l, false)); });
+      };
+      const nuevaModulo = titulo => { nueva(titulo); barraLateral(); };
+      nuevaModulo("MÓDULO: " + m.nombre + (m.cantidad > 1 ? "   ·   en la escena: " + m.cantidad : ""));
+      // pasos: 4 por página, en dos columnas
       pasos.forEach((p, i) => {
-        const lineas = envolverTxt(p.t, 74), h = Math.max(32, lineas.length * 11 + (p.badges.length ? 18 : 0)) + 10;
-        if (yy - h < M + 150) { nueva("MÓDULO: " + m.nombre + " (continuación)"); yy = y; yTop = y; }
-        caja(xN, yy - 30, 30, 30, 1.5); txt(xN + (i + 1 < 10 ? 9 : 5), yy - 20, 14, String(i + 1), true);
-        let ty = yy - 9; lineas.forEach(l => { txt(xT, ty, 8, l, false); ty -= 11; });
-        let bx = xT; p.badges.forEach(b => { const w = anc(b, 7, true) + 12; caja(bx, ty - 8, w, 13, 0.8); txt(bx + 6, ty - 4, 7, b, true); bx += w + 6; });
-        if (p.warn) tri(xT + wT + 4, yy - 22, 20);
-        yy -= h;
+        if (i > 0 && i % 4 === 0) nuevaModulo("MÓDULO: " + m.nombre + " (continuación)");
+        const slot = i % 4, cx = M + (slot % 2) * 300, cy = TOP - Math.floor(slot / 2) * 215;
+        caja(cx, cy - 28, 28, 28, 1.5); txt(cx + (i + 1 < 10 ? 8 : 4), cy - 19, 13, String(i + 1), true);
+        let ty = cy - 8; envolverTxt(p.t, 56).forEach(l => { txt(cx + 36, ty, 7.8, l, false); ty -= 10.5; });
+        let bx = cx + 36, by = ty - 4; p.badges.forEach(b => { const w = anc(b, 6.5, true) + 10; if (bx + w > cx + 280) { bx = cx + 36; by -= 13; } caja(bx, by - 8, w, 12, 0.8); txt(bx + 5, by - 4.5, 6.5, b, true); bx += w + 5; });
+        const yImg = cy - 84, imP = (im.pasos || [])[i];
+        if (imP) { lista.push(imP); o.push(`q 180 0 0 126 ${f2(cx)} ${f2(yImg - 126)} cm /Im${lista.length - 1} Do Q`); }
+        else caja(cx, yImg - 126, 180, 126, 0.5);
+        if (p.warn) tri(cx + 196, yImg - 60, 20);
       });
-      // vista 3D del módulo
-      const im = imgs[m.nombre]; let yImgB = yTop;
-      if (im) { const hI = wMid * im.h / im.w; lista.push(im); o.push(`q ${f2(wMid)} 0 0 ${f2(hI)} ${f2(xMid)} ${f2(yTop - hI)} cm /Im${lista.length - 1} Do Q`); txt(xMid, yTop - hI - 10, 7, "VISTA GENERAL DEL MÓDULO", true); yImgB = yTop - hI - 14; }
-      // panel de herrajes (cantidad por módulo)
-      const items = herr.map(h => ({ q: Math.round(h.porModulo), n: h.nombre || "" }))
-        .concat([["tarugo", "Tarugo de madera"], ["cazoleta", "Cazoleta de bisagra"], ["tornillo", "Tornillo"], ["ranura", "Ranura"], ["fresado", "Vaciado / fresado"]].filter(([k]) => cont(k)).map(([k, n]) => ({ q: cont(k), n })));
-      let yLeg = yTop; txt(xDer, yLeg, 8.5, "HERRAJES PARA ARMADO", true); linea(xDer, yLeg - 4, xDer + wDer, yLeg - 4, 0.8); yLeg -= 18;
-      const cw = wDer / 2, chH = 50;
-      items.forEach((it, k) => { const cx = xDer + (k % 2) * cw, cy = yLeg - Math.floor(k / 2) * chH; caja(cx + 4, cy - 16, 40, 14, 0.8); txt(cx + 9, cy - 12, 7.5, "x" + it.q, true); envolverTxt(it.n, 20).slice(0, 3).forEach((l, q) => txt(cx + 4, cy - 26 - q * 8, 6.5, l, false)); });
-      const yLegB = yLeg - Math.ceil(items.length / 2) * chH;
-      // tabla de letras y piezas
-      let yKey = Math.min(yy, yImgB, yLegB) - 14;
-      if (yKey < M + 150) { nueva("MÓDULO: " + m.nombre + " (continuación)"); yKey = y; }
-      txt(M, yKey, 9, "PIEZAS DEL MÓDULO", true); yKey -= 14;
+      // tabla de letras y piezas (página propia)
+      nueva("MÓDULO: " + m.nombre + " · piezas");
+      txt(M, y, 9, "PIEZAS DEL MÓDULO (letra · Nº de pieza)", true); y -= 14;
       const cols0 = [{ t: "Letra", w: 44 }, { t: "Nº pieza", w: 60 }, { t: "Pieza", w: 230 }, { t: "Código", w: 80 }, { t: "Largo", w: 70, der: 1 }, { t: "Ancho", w: 70, der: 1 }, { t: "Esp.", w: 60, der: 1 }, { t: "Cantos", w: 120 }, { t: "Ud.", w: 40, der: 1 }];
-      const kTot = cols0.reduce((a, c) => a + c.w, 0), kK = (PW - 2 * M) / kTot, cols = cols0.map(c => Object.assign({}, c, { w: c.w * kK }));
-      const fila = (vals, neg) => { let x = M; cols.forEach((c, i) => { const v = String(vals[i] ?? ""); txt(c.der ? x + c.w - 4 - anc(v, 7.5, neg) : x + 4, yKey, 7.5, v, neg); x += c.w; }); yKey -= 12; };
-      const encK = () => { o.push("0.9 0.925 0.937 rg " + f2(M) + " " + f2(yKey - 3) + " " + f2(PW - 2 * M) + " 12 re f 0 g"); fila(cols.map(c => c.t), true); };
+      const kK = (PW - 2 * M) / cols0.reduce((a, c) => a + c.w, 0), cols = cols0.map(c => Object.assign({}, c, { w: c.w * kK }));
+      const fila = (vals, neg) => { let x = M; cols.forEach((c, i) => { const v = String(vals[i] ?? ""); txt(c.der ? x + c.w - 4 - anc(v, 7.5, neg) : x + 4, y, 7.5, v, neg); x += c.w; }); y -= 12; };
+      const encK = () => { o.push("0.9 0.925 0.937 rg " + f2(M) + " " + f2(y - 3) + " " + f2(PW - 2 * M) + " 12 re f 0 g"); fila(cols.map(c => c.t), true); };
       encK();
-      piezasMod.forEach((f, i) => { if (yKey < M + 30) { nueva("MÓDULO: " + m.nombre + " (continuación)"); yKey = y; encK(); } fila([letra[i], f.num, f.pieza, f.codigo || "", fmt(f.largo, 1), fmt(f.ancho, 1), fmt(f.esp, 1), f.cantos || "-", f.unidad], false); });
+      piezasMod.forEach((f, i) => { if (y < M + 30) { nueva("MÓDULO: " + m.nombre + " · piezas (continuación)"); y = TOP; encK(); } fila([letra[i], f.num, f.pieza, f.codigo || "", fmt(f.largo, 1), fmt(f.ancho, 1), fmt(f.esp, 1), f.cantos || "-", f.unidad], false); });
     });
     const N = paginas.length;
     paginas.forEach((p, i) => { const s2 = `Pagina ${i + 1} de ${N}`; p.push(`BT /F1 7 Tf ${f2(PW - M - anc(s2, 7))} ${f2(M - 14)} Td (${s2}) Tj ET`); });
@@ -6698,7 +6711,7 @@ const DespEscena = (function () {
     arch.push({ nombre: "LEEME.txt", datos: te.encode(`MODULUM · VENTERO ESTUDIO\nFormato: ${formato.toUpperCase()}\nOrigen: esquina A2/L2 de la cara; X = largo, Y = ancho; Z0 = cara superior.\nLa Cara 2 viene volteada sobre el eje largo (Y' = ancho - Y).\nNo incluye taladros/fresados en cantos.\n${formato === "gcode" ? "G-code ISO genérico (Fanuc/Mach3): ajusta avances, cambios de herramienta y postprocesador a tu máquina.\n" : "Formato EXPERIMENTAL: valida SIEMPRE en el simulador de la máquina antes de producir." + (formato === "mpr" ? " El MPR solo lleva taladros verticales; vaciados y fresados van en DXF, G-code y CIX." : "") + "\n"}`) });
     return { datos: zip(arch), nombre: base + "_CNC_" + formato.toUpperCase() + ".zip", tipo: "application/zip", avisos, omitidas: grs.omitidas };
   }
-  return { xlsx, pdf, pdfCorte, pdfMecanizados, pdfEnsamble, pdfPresupuesto, pdfEtiquetas, cnc, descargar, nombreArchivo, HOJAS: Object.keys(HOJAS), FORMATOS: Object.keys(FORMATOS) };
+  return { xlsx, pdf, pdfCorte, pdfMecanizados, pdfEnsamble, pasosDeModulo, pdfPresupuesto, pdfEtiquetas, cnc, descargar, nombreArchivo, HOJAS: Object.keys(HOJAS), FORMATOS: Object.keys(FORMATOS) };
 })();
 
 // AUREA · editor de módulos (interfaz). Usa Modulo, Formulas, la variable global db (Supabase) y Visor3D.
@@ -9708,18 +9721,25 @@ const Editor = (function () {
     if (tokens.size !== pieces.length) throw new Error("Supabase no devolvió todas las fichas de producción.");
     return tokens.size;
   }
-  // Imagen 3D de cada módulo (la misma miniatura del selector), convertida a JPEG para el PDF
-  async function imagenesModulos() {
+  // Imágenes del plano de ensamble por módulo: vista general + una isométrica por paso (JPEG para el PDF)
+  async function pngAJpeg(url) {
+    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0);
+    return { w: im.width, h: im.height, bin: atob(cv.toDataURL("image/jpeg", 0.9).split(",")[1]) };
+  }
+  async function imagenesModulos(d) {
     const out = {};
     for (const g of gruposCons()) {
       try {
-        const dd = calcCopia(g[0].mid); if (!dd || !window.Visor3D || !window.Visor3D.miniatura) continue;
+        const nombre = g[0].nombre, dd = calcCopia(g[0].mid), m = d.listaMod.find(x => x.nombre === nombre);
+        if (!dd || !m || !window.Visor3D) continue;
         const esc = escenaDe(dd.def, dd.ev, null, new Proxy({}, { get: () => false }), { huecos: false, cantos: false, puertas: true, herrajes: false, xray: false, veta: false, _h: null });
-        const url = window.Visor3D.miniatura(esc); if (!url) continue;
-        const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-        const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0);
-        out[g[0].nombre] = { w: im.width, h: im.height, bin: atob(cv.toDataURL("image/jpeg", 0.9).split(",")[1]) };
-      } catch (e) { /* sin imagen para este módulo: el plano sale solo con texto */ }
+        const pasos = DespEscena.pasosDeModulo(d, m);
+        const gen = window.Visor3D.miniatura(esc);
+        const pngs = window.Visor3D.isoPasos(esc, pasos.map(p => ({ cur: p.cur, vis: p.vis })), 480, 336);
+        out[nombre] = { general: gen ? await pngAJpeg(gen) : null, pasos: [] };
+        for (const u of pngs) out[nombre].pasos.push(await pngAJpeg(u));
+      } catch (e) { /* módulo sin imágenes: el plano sale solo con texto */ }
     }
     return out;
   }
@@ -9730,7 +9750,7 @@ const Editor = (function () {
       const d = datosDespiece(), hoja = $("co-hoja").value;
       if (!d.listaMod.length) return msgc("No hay módulos para el plano de ensamble.", true);
       msgc("Generando plano de ensamble…");
-      const imgs = await imagenesModulos();
+      const imgs = await imagenesModulos(d);
       const pp = DespEscena.nombreArchivo((escProy && escProy.numero || "") + "_" + (escNombre || "escena"));
       DespEscena.descargar(DespEscena.pdfEnsamble(d, hoja, imgs), "PlanoEnsamble_" + pp + "_" + d.fecha.slice(0, 10) + ".pdf", "application/pdf");
       msgc(`Plano de ensamble generado: ${d.listaMod.length} módulo(s)` + (Object.keys(imgs).length < d.listaMod.length ? ` · ${d.listaMod.length - Object.keys(imgs).length} sin imagen 3D` : "") + ".");
@@ -10086,7 +10106,7 @@ const Editor = (function () {
     instancias.push(i); selUid = i.uid; refrescarEscena(); emsg("Módulo agregado desde Despiece ✓"); return true;
   }
   return { selAlPasar, activar, abrirEscenaProyecto, asegurarCat, invalidarCat: () => { catViejo = true; }, catalogo: () => cat, abrirDefEditor, agregarDefEscena, escenaActiva: () => !!escId, _instancias: () => instancias.map(i => ({ abierta: i.abierta, cajAbs: i.cajAbs, nombre: i.nombre, mid: i.mid, def: copias[i.mid] && copias[i.mid].def })), seleccionar, menu, refrescarVisor, agregarCota, borrarCota, borrarCotas, accionRecorrido: (a, uid) => { if (a === "editar" && window.Visor3D) window.Visor3D.salirCaminar(); accionEsc(a === "editar" ? "edit" : "puertas", uid); }, info: t => { $("ed-info").textContent = t; },
-    _datos: () => datosDespiece(), _pres: d => calcPres(d), _estado: () => ({ mod, ev, sel, abiertas, items: escena().items }) };
+    _datos: () => datosDespiece(), _pres: d => calcPres(d), _estado: () => ({ mod, ev, sel, abiertas, items: escena().items }), _esc: (md, ev2) => escenaDe(md, ev2, null, new Proxy({}, { get: () => false }), { huecos: false, cantos: false, puertas: true, herrajes: false, xray: false, veta: false, _h: null }) };
 })();
 
 window.Editor = Editor;
@@ -11514,6 +11534,33 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach(m => { if (m.map) m.map.dispose(); m.dispose(); }); });
     r.dispose(); return url;
   }
+  // vista isométrica por pasos (estilo instrucciones): cada paso muestra las piezas ya colocadas; las del paso en color y el resto en gris
+  function isoPasos(esc, pasos, W, H) {
+    const cv = document.createElement("canvas");
+    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.setClearColor(0xffffff, 1);
+    const sc = new THREE.Scene(); sc.add(new THREE.AmbientLight(0xffffff, 1.15)); const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(700, 1000, 900); sc.add(dl);
+    const g = new THREE.Group(); sc.add(g);
+    const nPicks = picks.length, nHue = picksHueco.length, out = [];
+    try {
+      const c = construir(esc, g, "", false, null); if (!c) return out;
+      const mine = picks.slice(nPicks);
+      picksHueco.slice(nHue).forEach(h => { h.visible = false; });
+      const orig = new Map(mine.map(m => [m, m.material]));
+      const grey = new THREE.MeshStandardMaterial({ color: 0xdcdcdc, roughness: 0.8, metalness: 0 });
+      const bb = new THREE.Box3().setFromObject(g), ctr = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
+      const R = Math.max(sz.length() / 2, 1), hh = R * 1.05, hw = hh * W / H;
+      const cam = new THREE.OrthographicCamera(-hw, hw, hh, -hh, 1, R * 20);
+      cam.position.copy(ctr).add(new THREE.Vector3(1, 0.85, 1).normalize().multiplyScalar(R * 6)); cam.lookAt(ctr); cam.updateProjectionMatrix();
+      pasos.forEach(p => {
+        const cur = new Set(p.cur), vis = new Set(p.vis);
+        mine.forEach(m => { const nm = m.userData && m.userData.it ? m.userData.it.nombre : ""; m.visible = vis.has(nm); m.material = cur.has(nm) ? orig.get(m) : grey; });
+        r.render(sc, cam); out.push(cv.toDataURL("image/png"));
+      });
+    } catch (e) { out.length = 0; }
+    picks.length = nPicks; picksHueco.length = nHue;
+    g.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    r.dispose(); return out;
+  }
   // vista previa del modelo de herraje en la ventana «Modelos 3D»: tablero de referencia de 18 mm + ejes X (rojo), Y (verde), Z (azul, sale de la pieza)
   function previaModelo(cv) {
     const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); r.setClearColor(0xffffff, 1); r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -11533,7 +11580,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       }, pintar, dispose() { ctl.dispose(); r.dispose(); }
     };
   }
-  window.Visor3D = { previaModelo, miniatura, caminar: walkEntrar, salirCaminar: walkSalir, teclasCamara: b => { teclasEsc = !!b; if (!b) { abajo.clear(); walkSalir(); } }, enfocar, desplazar, resaltar, distancias: l => { segs = l || []; try { pintarDist(); } catch (x) {} }, dibujar, dibujo, previa, mover, mmPorPx, hover: () => hoverU, ultimoPt: () => ultimoPt, vista, encuadrar, redimensionar, zoomPor, zoomPct, pct, reencuadrar: () => vista(vistaNom), _caja: () => ultimaEscena && ultimaEscena._caja, _cam: () => ({ p: camera.position, t: controls.target, fov: camera.fov, asp: camera.aspect }) };
+  window.Visor3D = { previaModelo, miniatura, isoPasos, caminar: walkEntrar, salirCaminar: walkSalir, teclasCamara: b => { teclasEsc = !!b; if (!b) { abajo.clear(); walkSalir(); } }, enfocar, desplazar, resaltar, distancias: l => { segs = l || []; try { pintarDist(); } catch (x) {} }, dibujar, dibujo, previa, mover, mmPorPx, hover: () => hoverU, ultimoPt: () => ultimoPt, vista, encuadrar, redimensionar, zoomPor, zoomPct, pct, reencuadrar: () => vista(vistaNom), _caja: () => ultimaEscena && ultimaEscena._caja, _cam: () => ({ p: camera.position, t: controls.target, fov: camera.fov, asp: camera.aspect }) };
   if (window.Editor) window.Editor.refrescarVisor();
 })().catch(e => { const m = document.getElementById("ed-3d-msg"); if (m) m.textContent = "No se pudo cargar la vista 3D. Necesita conexión a internet la primera vez. (" + e.message + ")"; });
 
