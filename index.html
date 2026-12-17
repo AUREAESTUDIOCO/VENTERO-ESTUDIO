@@ -6201,7 +6201,7 @@ const DespEscena = (function () {
       (ops || []).forEach(p => {
         if (p.t === "T") { if (p.bg) o.push(`1 g ${f2(p.x - 1)} ${f2(p.y - 1.5)} ${f2(anc(p.s, p.h, p.neg) + 2)} ${f2(p.h + 2.5)} re f`); o.push(`0 g BT /${p.neg ? "F2" : "F1"} ${f2(p.h)} Tf ${f2(p.x)} ${f2(p.y)} Td (${pt(p.s)}) Tj ET`); return; }
         const ps = p.pts.map((q, i) => `${f2(q[0])} ${f2(q[1])} ${i ? "l" : "m"}`).join(" ") + (p.cerr ? " h" : "");
-        const trz = { A: "0 G 0.3 w", P: "0.5 G 0.18 w", H: "0 G 0.2 w [2 1.5] 0 d", D: "0 G 0.2 w [2 1.5] 0 d", C: "0 G 0.18 w", F: "0 G 0.25 w" }[p.trazo] || "0 G 0.25 w";
+        const trz = { A: "0 G 0.3 w", P: "0.5 G 0.18 w", H: "0 G 0.2 w [2 1.5] 0 d", D: "0 G 0.2 w [2 1.5] 0 d", C: "0 G 0.18 w", F: "0 G 0.25 w", G: "0 G 0.15 w [0.8 1.4] 0 d" }[p.trazo] || "0 G 0.25 w";
         if (p.col) o.push(`${f2(p.col[0])} ${f2(p.col[1])} ${f2(p.col[2])} rg`);
         else if (p.relleno) o.push(p.relleno === "b" ? "1 g" : "0.93 g");
         if (p.trazo === "N") o.push(`${ps} f`);
@@ -9860,12 +9860,15 @@ const Editor = (function () {
   // Plano de ensamble en vector, isométrico tipo mecanizado. Cada paso ocupa una hoja.
   // Capa 1: piezas y herrajes pintados por profundidad (las que salen van al final).
   // Capa 2 (encima de todo): cotas, profundidades, números y etiquetas con fondo blanco.
-  function ensambleVector(esc, marcas, pasos) {
+  function ensambleVector(esc, marcas, pasos, orden) {
     const W0 = 560, H0 = 380, PX = 22, PY = 22, EJES = ["X", "Y", "Z"], ETQ = { tarugo: "Tarugo", tornillo: "Tornillo", cazoleta: "Cazoleta", ranura: "Ranura", fresado: "Vaciado" };
     const NOMT = { tarugo: "Tarugo", tornillo: "Tornillo", cazoleta: "Cazoleta" };
     const fz = v => String(Math.round(v * 10) / 10);
     const piezas = (esc && esc.items || []).filter(i => i.tipo === "pieza" && i.nombre && i.l && i.h && i.p);
     if (!piezas.length) return { w: W0, h: H0, general: [], pasos: [], sk: [] };
+    // letra de cada pieza: la misma del listado de piezas del módulo (sin I ni O)
+    const LETR = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const letraDe = nombre => { let i = (orden || []).indexOf(nombre); if (i < 0) i = piezas.findIndex(q => q.nombre === nombre); return i < LETR.length ? LETR[i] : LETR[Math.floor(i / LETR.length) - 1] + LETR[i % LETR.length]; };
     const C = Math.cos(Math.PI / 6), S = 0.5;
     const pr = (x, y, z) => [(x - z) * C, y - (x + z) * S];
     const info = piezas.map(i => ({ nombre: i.nombre, dims: [i.l, i.h, i.p], lo: [i.x, i.y, i.z], hi: [i.x + i.l, i.y + i.h, i.z + i.p] }));
@@ -9994,7 +9997,7 @@ const Editor = (function () {
         const s0 = explo ? salidaDe(f) : null, g = explo ? desplazar(f, s0.v) : f;
         if (explo) sal = EJES[s0.ti];
         const items = [];
-        caras(g).forEach(c => items.push({ t: "P", pts: c.map(P3), cerr: true, relleno: en ? "b" : "g", trazo: en ? "A" : "P" }));
+        caras(g).forEach(c => items.push({ t: "P", pts: c.map(P3), cerr: true, relleno: "b", trazo: en ? "A" : "P" }));
         marcasDe(f).forEach(mk => {
           const cv = cavidadDe(g, mk);
           const ax = mul(eje(cv.ti), cv.into), ka = eje(cv.ka), kb = eje(cv.kb);
@@ -10024,6 +10027,13 @@ const Editor = (function () {
           }
         });
         if (en && detalle && curSet.size === 1) cotasOps(g, top);
+        // guía punteada de montaje: une cada perforación desplazada con su sitio final, solo sobre el eje de salida
+        if (explo) marcasDe(f).forEach(mk => { const cv = cavidadDe(g, mk); top.push({ t: "P", pts: [P3(cv.cen), P3(sub(cv.cen, s0.v))], cerr: false, trazo: "G" }); });
+        // etiqueta de pieza en estrella (como en el plano de referencia), con línea vertical corta al vértice superior
+        { const sp = caras(g).flat().map(P3), tp = sp.reduce((b, q) => q[1] > b[1] ? q : b), cx = tp[0], cy = tp[1] + 17;
+          top.push({ t: "P", pts: Array.from({ length: 16 }, (_, k) => { const r = k % 2 ? 4 : 7, a = k / 16 * 2 * Math.PI; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }), cerr: true, relleno: "b", trazo: "A" });
+          top.push({ t: "P", pts: [[cx, cy - 7], tp], cerr: false, trazo: "C" });
+          top.push(txtF(cx - 2.6, cy - 2.6, 7.5, letraDe(f.nombre), true)); }
         if (explo) {   // flecha de montaje sobre el mismo eje de salida
           const cf = f.c.slice(); cf[s0.ti] = s0.s > 0 ? f.hi[s0.ti] : f.lo[s0.ti];
           const cs = cf.map((q, j) => q + s0.v[j]);
@@ -10102,7 +10112,7 @@ const Editor = (function () {
     const H0 = 380, GX = 600, GY = 430, COLS = 3, E = [], P = (c, v) => E.push(c + "\n" + v), capas = new Set();
     const fn = v => (Math.round(v * 1000) / 1000).toString();
     const ascii = s => String(s).replace(/Ø/g, "%%c").replace(/·/g, "-").normalize("NFD").replace(/[̀-ͯ]/g, "");
-    const CAPA = { A: "ACTUAL", P: "PREVIA", H: "OCULTO", D: "OCULTO", C: "AMPLIACION", F: "FLECHA" };
+    const CAPA = { A: "ACTUAL", P: "PREVIA", H: "OCULTO", D: "OCULTO", C: "AMPLIACION", F: "FLECHA", G: "GUIA" };
     const ok = pts => pts.every(q => isFinite(q[0]) && isFinite(q[1]));
     const linea = (pts, cerr, capa) => { capas.add(capa); P(0, "LWPOLYLINE"); P(8, capa); P(100, "AcDbEntity"); P(100, "AcDbPolyline"); P(90, pts.length); P(70, cerr ? 1 : 0); pts.forEach(q => { P(10, fn(q[0])); P(20, fn(q[1])); }); };
     const solido = (pts, col) => { capas.add("RELLENO"); const q = [pts[0], pts[1], pts[3], pts[2]], c24 = col ? (Math.round(col[0] * 255) << 16) | (Math.round(col[1] * 255) << 8) | Math.round(col[2] * 255) : 16777215; P(0, "SOLID"); P(8, "RELLENO"); P(62, 7); P(420, c24); q.forEach((v, i) => { P(10 + i, fn(v[0])); P(20 + i, fn(v[1])); }); };
@@ -10135,7 +10145,7 @@ const Editor = (function () {
         const og = ordenMontaje(esc); m.orden = og.orden; m.vecinos = og.vecinos;   // el orden de montaje sale de la geometría de la escena
         const pasos = DespEscena.pasosDeModulo(d, m);
         const marcas = (d.mecanizados || []).filter(t => t.modulo === nombre).map(t => ({ nombre: t.pieza, tipo: t.tipo, cara: t.cara, x: t.x, y: t.y, z: t.z, d: t.d, prof: t.prof, esp: t.esp, largo: t.largo, ancho: t.ancho, lx: t.lx, ly: t.ly, forma: t.forma }));
-        out[nombre] = ensambleVector(esc, marcas, pasos);
+        out[nombre] = ensambleVector(esc, marcas, pasos, (d.materiales || []).flatMap(mt => mt.filas.filter(f => f.modulo === nombre)).map(f => f.pieza));
       } catch (e) { /* módulo sin dibujo: el plano sale solo con texto */ }
     }
     return out;
