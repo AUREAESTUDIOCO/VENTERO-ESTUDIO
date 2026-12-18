@@ -7090,7 +7090,7 @@ const Editor = (function () {
       : r && r.ok ? `${fmt(r.l)} × ${fmt(r.h)} × ${fmt(r.p)} mm` : "⚠ revisa las fórmulas";
     const extra = esH && n.hijos.length ? ` · ${contarPiezas(n)} pieza(s)` : "";
     let h = `<div class="ed-nodo ${n.id === sel ? "sel" : ""} ${r && !r.ok ? "mal" : ""}" style="padding-left:${nivel * 14 + 6}px" data-id="${n.id}"><span>${esH ? "▢" : esHe ? "◆" : n.tipo === "perfil" ? "⌶" : n.tipo === "meson" ? "▰" : "▭"}</span> <b>${esc(n.nombre)}</b>${n.codigo ? ` <i>[${esc(n.codigo)}]</i>` : ""}<small>${med}${extra}</small></div>`;
-    if (n.tipo === "pieza" && ((arbolHerr && arbolHerr.mec && arbolHerr.mec[n.id] && arbolHerr.mec[n.id].length) || ALERTAS_CORTE.has(n.id))) h += insumosPieza((arbolHerr && arbolHerr.mec && arbolHerr.mec[n.id]) || [], n.id, nivel);
+    if (n.tipo === "pieza" && ((arbolHerr && arbolHerr.mec && arbolHerr.mec[n.id] && arbolHerr.mec[n.id].length) || (window.ALERTAS_CORTE || new Map()).has(n.id))) h += insumosPieza((arbolHerr && arbolHerr.mec && arbolHerr.mec[n.id]) || [], n.id, nivel);
     (n.hijos || []).forEach(c => h += arbolHtml(c, nivel + 1));
     return h;
   }
@@ -7107,7 +7107,7 @@ const Editor = (function () {
       const o = g.get(k) || { nom, d: t.d, prof: t.prof, n: 0, notas: new Set(), tp: t.tipo === "tarugo" ? "tarugo" : t.tipo === "tornillo" ? "tornillo" : "" }; o.n++; if (nota) o.notas.add(nota); g.set(k, o);
     });
     const filas = [...g.values()].map(o => `<div class="ed-ins-f" title="${esc([...o.notas].join(" · "))}"><span>◦</span> <b>${o.n} ×</b> ${esc(o.nom)} <small>${o.nom === "Ranura" ? "ancho " + fmt(o.d) : "Ø" + fmt(o.d)} × prof ${fmt(o.prof)} mm</small>${o.tp ? ` <button type="button" class="ed-ins-b" data-h3="${o.tp}|${o.d}|${o.prof}" title="Cargar el modelo 3D de este ${o.tp} (solo para Ø${fmt(o.d)})">+ modelo 3D</button>` : ""}</div>`).join("");
-    return `<details class="ed-ins" data-ins="${id}" style="margin-left:${nivel * 14 + 22}px" ${ARB_ABIERTO.has(id) ? "open" : ""}><summary>Herrajes y anclajes de esta pieza <small>(${lista.length})</small></summary>${filas}${(ALERTAS_CORTE.get(id) || []).map(s => `<div class="ed-ins-f" style="color:#c0392b"><b>Alerta:</b> ${esc(s)}</div>`).join("")}</details>`;
+    return `<details class="ed-ins" data-ins="${id}" style="margin-left:${nivel * 14 + 22}px" ${ARB_ABIERTO.has(id) ? "open" : ""}><summary>Herrajes y anclajes de esta pieza <small>(${lista.length})</small></summary>${filas}${((window.ALERTAS_CORTE || new Map()).get(id) || []).map(s => `<div class="ed-ins-f" style="color:#c0392b"><b>Alerta:</b> ${esc(s)}</div>`).join("")}</details>`;
   }
   function pintarArbol() {
     arbolHerr = null;
@@ -11461,7 +11461,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     }
     return out;
   }
-  const ALERTAS_CORTE = new Map();   // id de pieza → alertas de mecanizados que se cruzan (se muestran en el árbol del editor)
+  const ALERTAS_CORTE = window.ALERTAS_CORTE = new Map();   // id de pieza → alertas de mecanizados que se cruzan (se muestran en el árbol del editor)
   // ---------- vaciados y perforaciones en cualquier cara ----------
   // huella de cada corte en el marco de su cara de entrada (coordenadas centradas [ua, vb]), recortada al tablero; z0/z1 = fondo en su eje de espesor c.t
   function recortarPoligono(pg, hx, hy) {   // Sutherland-Hodgman contra el rectángulo [-hx,hx]×[-hy,hy]
@@ -11471,8 +11471,11 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     clip(q => q[0] <= hx, 0, hx); clip(q => q[0] >= -hx, 0, -hx); clip(q => q[1] <= hy, 1, hy); clip(q => q[1] >= -hy, 1, -hy);
     return out;
   }
+  const HUELLAS = new WeakMap(), GEO_CORTES = new Map();   // caché: huellas por lista de cortes y geometría por pieza (se reutiliza entre dibujos)
   function huellasCortes(it) {
+    if (HUELLAS.has(it.cortes)) return HUELLAS.get(it.cortes);
     const D = [it.l, it.h, it.p], out = [];
+    HUELLAS.set(it.cortes, out);
     (it.cortes || []).forEach(c => {
       const H = [D[c.ua] / 2, D[c.vb] / 2];
       const pg = recortarPoligono(poligonoCorte(c, D).map(q => [q[0], q[1]]), H[0], H[1]);
@@ -11507,7 +11510,9 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     return { oa: f.p, t: f.q, notches: f.polys };
   }
   // alertas: perforaciones o vaciados de una misma pieza que se cruzan (se muestrean bordes y fondos de cada corte)
+  const ALERTAS_CACHE = new WeakMap();
   function alertasCortes(it) {
+    if (ALERTAS_CACHE.has(it.cortes)) return ALERTAS_CACHE.get(it.cortes).slice();
     const hs = huellasCortes(it), out = [];
     const enPg = (pg, x, y) => { let d = false; for (let i = 0, j = pg.length - 1; i < pg.length; j = i++) { const a = pg[i], b = pg[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) d = !d; } return d; };
     const dentro = (h, P) => { const z = P[h.c.t], lo = Math.min(h.z0, h.z1) - 0.2, hi = Math.max(h.z0, h.z1) + 0.2; return z >= lo && z <= hi && enPg(h.pg, P[h.c.ua], P[h.c.vb]); };
@@ -11517,11 +11522,14 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       const A = hs[i], B = hs[j];
       if (muestras(A).some(P => dentro(B, P)) || muestras(B).some(P => dentro(A, P))) out.push(`${nom(A)} y ${nom(B)} se cruzan`);
     }
-    return out;
+    ALERTAS_CACHE.set(it.cortes, out);
+    return out.slice();
   }
   // cuerpo con los vaciados tallados en todas sus caras: caras (recorte con huecos y muescas), paredes y fondo de cada corte
   function geomCortes(it) {
-    const D = [it.l, it.h, it.p], hs = huellasCortes(it), P = [], tri = (a, b, c) => P.push(...a, ...b, ...c), EPS = 0.01;
+    const D = [it.l, it.h, it.p], clave = JSON.stringify([D, it.veta || "", it.cortes.map(c => [c.t, c.sg, c.ua, c.vb, c.forma, c.x, c.y, c.l, c.a, c.prof, c.pasante, c.pts])]);
+    if (GEO_CORTES.has(clave)) return GEO_CORTES.get(clave);
+    const hs = huellasCortes(it), P = [], tri = (a, b, c) => P.push(...a, ...b, ...c), EPS = 0.01;
     for (let a = 0; a < 3; a++) [1, -1].forEach(sg => {
       const f = polisCara(hs, D, a, sg), T = recortar(f.W, f.H, f.polys);
       for (let i = 0; i < T.length; i += 6) {
@@ -11574,6 +11582,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       else { const otro = d === EA[0] ? EA[1] : EA[0]; uv[i * 2] = c[L] * k; uv[i * 2 + 1] = c[otro] * k; }
     }
     g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    GEO_CORTES.set(clave, g);
     return g;
   }
   function escalarUV(geo, l, h, p, tam, veta) {
@@ -11736,7 +11745,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
         if (c === "fre" || c === "atr") { w = it.l; h = it.h; d = t; pz = (c === "fre" ? 1 : -1) * (it.p / 2 + t / 2); }
         else if (c === "arr" || c === "aba") { w = it.l; h = t; d = it.p; py = (c === "arr" ? 1 : -1) * (it.h / 2 + t / 2); }
         else { w = t; h = it.h; d = it.p; px = (c === "der" ? 1 : -1) * (it.l / 2 + t / 2); }
-        const ejeC = { fre: [2, 1], atr: [2, -1], arr: [1, 1], aba: [1, -1], der: [0, 1], izq: [0, -1] }[c], ml = cortada && ejeC ? muescasLado(it, ejeC[0], ejeC[1]) : null;
+        const ejeC = { fre: [2, 1], atr: [2, -1], arr: [1, 1], aba: [1, -1], der: [0, 1], izq: [0, -1] }[c], ml = cortada && ejeC ? (() => { try { return muescasLado(it, ejeC[0], ejeC[1]); } catch (x) { return null; } })() : null;
         if (ml && ml.notches.length) {   // el canto no cubre lo que el vaciado quitó del borde
           const D3 = [it.l, it.h, it.p], T = recortar(D3[ml.oa], D3[ml.t], ml.notches), PP = [], mp = (x, y) => { const q = [0, 0, 0]; q[ejeC[0]] = ejeC[1] * (D3[ejeC[0]] / 2 + t / 2); q[ml.oa] = x; q[ml.t] = y; return q; };
           for (let i = 0; i < T.length; i += 6) PP.push(...mp(T[i], T[i + 1]), ...mp(T[i + 2], T[i + 3]), ...mp(T[i + 4], T[i + 5]));
