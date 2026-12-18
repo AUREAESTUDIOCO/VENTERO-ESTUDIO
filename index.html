@@ -2950,15 +2950,37 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
     const loc = (p, w) => { const v = mulV(p.Rt, [w[0] - p.c[0], w[1] - p.c[1], w[2] - p.c[2]]); return v.map((x, i) => x + p.D[i] / 2); };
     const dirL = (p, d) => mulV(p.Rt, d).map(x => Math.round(x));
     const agregar = (mapa, id, x) => { (mapa[id] = mapa[id] || []).push(x); };
+    // perforaciones y ranuras que entran por una cara: se tallan de verdad en la geometría 3D (no como textura superpuesta)
+    const cortesHuecos = [], cajasRanura = [];
+    function registrarHueco(p, tipo, d, prof, lp, ld) {
+      const k = ld.findIndex(v => v !== 0); if (k < 0) return;
+      const rel = lp.map((v, i) => v - p.D[i] / 2), sg = Math.sign(rel[k]);
+      if (!sg || Math.abs(Math.abs(rel[k]) - p.D[k] / 2) > 0.6 || sg !== -Math.sign(ld[k])) return;
+      const [ua, vb] = EJES.filter(i => i !== k);
+      cortesHuecos.push({ p, cut: { t: k, sg, ua, vb, forma: "circ", x: rd(rel[ua] + p.D[ua] / 2), y: rd(rel[vb] + p.D[vb] / 2), l: rd(d), a: rd(d), prof: rd(Math.min(prof, p.D[k])), pasante: prof >= p.D[k] - 0.01, pts: null, nombre: ({ tarugo: "Tarugo", tornillo: "Tornillo", cazoleta: "Cazoleta" }[tipo] || tipo) + " Ø" + rd(d) } });
+    }
+    function registrarRanura(Hh, cW, ex, eW, dW, rs, prof) {
+      const item = { p: Hh, usada: false, fb: () => caja(Hh, cW, ex, 0xc0392b, "ranura"), cut: null };
+      const lp = loc(Hh, eW), ld = dirL(Hh, dW), k = ld.findIndex(v => v !== 0);
+      if (k >= 0) {
+        const rel = lp.map((v, i) => v - Hh.D[i] / 2), sg = Math.sign(rel[k]);
+        if (sg && Math.abs(Math.abs(rel[k]) - Hh.D[k] / 2) <= 0.6 && sg === -Math.sign(ld[k])) {
+          const lc = loc(Hh, cW), [ua, vb] = EJES.filter(i => i !== k);
+          item.cut = { t: k, sg, ua, vb, forma: "rect", x: rd(lc[ua]), y: rd(lc[vb]), l: rd(rs[ua]), a: rd(rs[vb]), prof: rd(Math.min(prof, Hh.D[k])), pasante: prof >= Hh.D[k] - 0.01, pts: null, nombre: "Ranura del fondo" };
+        }
+      }
+      cajasRanura.push(item);
+    }
     // taladro: punto de entrada (mundo) y dirección hacia adentro (mundo) → coordenadas locales de la pieza
     function taladro(p, tipo, d, prof, entradaW, dirW, nota) {
       const lp = loc(p, entradaW).map(rd), ld = dirL(p, dirW);
       agregar(out.mec, p.id, { tipo, d, prof: rd(prof), lp, ld, nota: nota || "" });
+      registrarHueco(p, tipo, d, prof, lp, ld);
       const k = ld.findIndex(v => v !== 0), s = ld[k], rel = lp.map((v, i) => v - p.D[i] / 2);
       const c = rel.slice(); c[k] += s * prof / 2;
       const col = tipo === "cazoleta" ? 0xc3cad1 : tipo === "tarugo" ? 0xd9b36c : 0x3d3d3d;
       const kk = tipo === "cazoleta" ? "bisagra" : tipo;
-      agregar(out.marks, p.id, { t: "cyl", k: kk, ax: k, c: c.map(rd), r: d / 2, len: prof, col });
+      agregar(out.marks, p.id, { t: "cyl", k: kk, ax: k, c: c.map(rd), r: tipo === "tarugo" ? d / 2 - 0.4 : d / 2, len: prof, col });   // el tarugo va a ras, un poco más fino que su agujero: el borde del agujero se ve
       if (tipo === "tornillo") { const h = rel.slice(); h[k] -= s * 1.2; agregar(out.marks, p.id, { t: "cyl", k: kk, ax: k, c: h.map(rd), r: d * 0.95, len: 2.4, col: 0x2b2b2b, dd: d }); }
       if (tipo !== "cazoleta") { const x = [0, 0, 0]; x[(k + 1) % 3] = 1; agregar(out.marks, p.id, { t: "anc", k: kk, o: rel.map(rd), z: ld.map(v => -v), x, d, len: rd(prof) }); }   // punto de instalación para el modelo CAD del fabricante
     }
@@ -3151,7 +3173,7 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
         const largoR = EJES.filter(i => i !== tH && i !== F.thinW).map(i => ex[i])[0];
         const pasante = eMax && eMin;
         agregar(out.mec, Hh.id, { tipo: "ranura", d: rd(ancho), prof: rd(prof), lp: loc(Hh, eW).map(rd), ld: dirL(Hh, dW), rs: rs.map(rd), nota: `ranura de ${rd(ancho)} x ${rd(largoR)} mm para «${F.n.nombre || "fondo"}»${pasante ? " (pasante)" : ""}` });
-        caja(Hh, cW, ex, 0xc0392b, "ranura");
+        registrarRanura(Hh, cW, ex, eW, dW, rs, prof);
         out.resumen.ranuras++;
       });
     });
@@ -3202,7 +3224,7 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
         const forma = f.forma === "circ" || f.forma === "ranura" || f.forma === "poli" ? f.forma : "rect", fresa = Number(f.fresa) || 0, pasadas = Math.max(1, Math.round(Number(f.pasadas) || 1));
         let hx, hy, hl, ha, hpts = null;
         if (refI) { hx = rd(cv(refI.hf, [x, y][refI.hk], refI.DH)); hy = rd(cv(refI.vf, [x, y][refI.vk], refI.DV)); hl = rd([l, a][refI.hk]); ha = rd([l, a][refI.vk]); if (pts) hpts = pts.map(q => [rd(cv(refI.hf, q[refI.hk], refI.DH)), rd(cv(refI.vf, q[refI.vk], refI.DV))]); }
-        (out.cortes[p.id] = out.cortes[p.id] || []).push({ hx, hy, hl, ha, hpts, i: ix, t, sg: -sg, ua: uv[0], vb: uv[1], forma, x: rd(x), y: rd(y), l: rd(l), a: rd(a), prof: rd(pr), pasante, pts: pts ? pts.map(q => [rd(q[0]), rd(q[1])]) : null });
+        (out.cortes[p.id] = out.cortes[p.id] || []).push({ hx, hy, hl, ha, hpts, i: ix, t, sg: -sg, ua: uv[0], vb: uv[1], forma, x: rd(x), y: rd(y), l: rd(l), a: rd(a), prof: rd(pr), pasante, pts: pts ? pts.map(q => [rd(q[0]), rd(q[1])]) : null, nombre: f.nombre || ("Vaciado " + (ix + 1)) });
         agregar(out.mec, p.id, { tipo: "fresado", forma, pts: pts ? pts.map(q => [rd(q[0]), rd(q[1])]) : null, d: rd(forma === "circ" ? l : a), prof: rd(pr), lp: lp.map(rd), ld, rs: rs.map(rd), fresa, pasadas, pasante, nombre: f.nombre || ("Fresado " + (ix + 1)), cara: f.cara === "B" ? "B" : "A", nota: `${forma === "poli" ? "vaciado poligonal " + rd(l) + " x " + rd(a) : forma === "circ" ? "vaciado circular Ø" + rd(l) : forma === "ranura" ? "ranura " + rd(l) + " x " + rd(a) : "vaciado " + rd(l) + " x " + rd(a)} · prof. ${rd(pr)}${pasante ? " (pasante)" : ""}${fresa ? " · fresa Ø" + fresa : ""}${curRef && refI ? ` · ${refI.nh} X${rd(hx - hl / 2)} · ${refI.nv} Y${rd(hy - ha / 2)} (vértice sup-izq.)` : forma === "rect" || forma === "ranura" ? " · esquina inf-izq X" + rd(x - l / 2) + " Y" + rd(y - a / 2) : ""}` });
         const c = [0, 0, 0]; c[uv[0]] = x - p.D[uv[0]] / 2; c[uv[1]] = y - p.D[uv[1]] / 2; c[t] = (lp[t] - p.D[t] / 2) + sg * (pr / 2 - 0.4);
         if (forma === "circ") { agregar(out.marks, p.id, { t: "cyl", k: "fresado", ax: t, c: c.map(rd), r: l / 2, len: pr + 0.8, col: 0x1a1a1a }); }
@@ -3211,6 +3233,14 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
       });
     });
     out.resumen.tornillos = 0;
+    // cada pieza recibe todas sus perforaciones y ranuras; la geometría 3D las talla en cada cara por la que entran
+    P.forEach(p => {
+      const cand = [...cortesHuecos.filter(h => h.p === p).map(h => h.cut), ...cajasRanura.filter(r => r.p === p && r.cut).map(r => r.cut)];
+      if (!cand.length) return;
+      out.cortes[p.id] = (out.cortes[p.id] || []).concat(cand);
+      cajasRanura.forEach(r => { if (r.p === p && r.cut) r.usada = true; });
+    });
+    cajasRanura.forEach(r => { if (!r.usada) r.fb(); });
     Object.values(out.mec).forEach(l => l.forEach(t => { if (t.tipo === "tornillo") out.resumen.tornillos++; }));
     return out;
   }
@@ -6268,7 +6298,7 @@ const DespEscena = (function () {
           yy -= 5;
         };
         const cur = p.cur || [];
-        bloque("Piezas", cur.length ? cur.map(nm => { const k = piezasMod.findIndex(f => f.pieza === nm); return (k >= 0 ? letra[k] + " · " : "") + nm; }) : ["Ninguna pieza nueva: revisión."]);
+        bloque("Piezas", cur.length ? cur.map(nm => { const k = piezasMod.findIndex(f => f.pieza === nm); const pf = k >= 0 ? piezasMod[k] : null; const medida = pf && pf.largo != null ? ` (${Math.round(pf.largo)} × ${Math.round(pf.ancho)} × ${Math.round(pf.esp)} mm)` : ""; return (k >= 0 ? letra[k] + " · " : "") + nm + medida; }) : ["Ninguna pieza nueva: revisión."]);
         const hs = p.herr || [];
         bloque("Herrajes", hs.length ? hs.map(h => `x${h.q} ${h.n}`) : ["Ninguno en este paso."]);
         bloque("Perforaciones y vaciados", det.lista.length ? det.lista.map(q => `${q.n}. ${q.s}`) : ["Sin perforaciones en este paso."]);
@@ -7060,7 +7090,7 @@ const Editor = (function () {
       : r && r.ok ? `${fmt(r.l)} × ${fmt(r.h)} × ${fmt(r.p)} mm` : "⚠ revisa las fórmulas";
     const extra = esH && n.hijos.length ? ` · ${contarPiezas(n)} pieza(s)` : "";
     let h = `<div class="ed-nodo ${n.id === sel ? "sel" : ""} ${r && !r.ok ? "mal" : ""}" style="padding-left:${nivel * 14 + 6}px" data-id="${n.id}"><span>${esH ? "▢" : esHe ? "◆" : n.tipo === "perfil" ? "⌶" : n.tipo === "meson" ? "▰" : "▭"}</span> <b>${esc(n.nombre)}</b>${n.codigo ? ` <i>[${esc(n.codigo)}]</i>` : ""}<small>${med}${extra}</small></div>`;
-    if (n.tipo === "pieza" && arbolHerr && arbolHerr.mec && arbolHerr.mec[n.id] && arbolHerr.mec[n.id].length) h += insumosPieza(arbolHerr.mec[n.id], n.id, nivel);
+    if (n.tipo === "pieza" && ((arbolHerr && arbolHerr.mec && arbolHerr.mec[n.id] && arbolHerr.mec[n.id].length) || ALERTAS_CORTE.has(n.id))) h += insumosPieza((arbolHerr && arbolHerr.mec && arbolHerr.mec[n.id]) || [], n.id, nivel);
     (n.hijos || []).forEach(c => h += arbolHtml(c, nivel + 1));
     return h;
   }
@@ -7077,7 +7107,7 @@ const Editor = (function () {
       const o = g.get(k) || { nom, d: t.d, prof: t.prof, n: 0, notas: new Set(), tp: t.tipo === "tarugo" ? "tarugo" : t.tipo === "tornillo" ? "tornillo" : "" }; o.n++; if (nota) o.notas.add(nota); g.set(k, o);
     });
     const filas = [...g.values()].map(o => `<div class="ed-ins-f" title="${esc([...o.notas].join(" · "))}"><span>◦</span> <b>${o.n} ×</b> ${esc(o.nom)} <small>${o.nom === "Ranura" ? "ancho " + fmt(o.d) : "Ø" + fmt(o.d)} × prof ${fmt(o.prof)} mm</small>${o.tp ? ` <button type="button" class="ed-ins-b" data-h3="${o.tp}|${o.d}|${o.prof}" title="Cargar el modelo 3D de este ${o.tp} (solo para Ø${fmt(o.d)})">+ modelo 3D</button>` : ""}</div>`).join("");
-    return `<details class="ed-ins" data-ins="${id}" style="margin-left:${nivel * 14 + 22}px" ${ARB_ABIERTO.has(id) ? "open" : ""}><summary>Herrajes y anclajes de esta pieza <small>(${lista.length})</small></summary>${filas}</details>`;
+    return `<details class="ed-ins" data-ins="${id}" style="margin-left:${nivel * 14 + 22}px" ${ARB_ABIERTO.has(id) ? "open" : ""}><summary>Herrajes y anclajes de esta pieza <small>(${lista.length})</small></summary>${filas}${(ALERTAS_CORTE.get(id) || []).map(s => `<div class="ed-ins-f" style="color:#c0392b"><b>Alerta:</b> ${esc(s)}</div>`).join("")}</details>`;
   }
   function pintarArbol() {
     arbolHerr = null;
@@ -9968,8 +9998,9 @@ const Editor = (function () {
       const ax = mul(eje(cv.ti), cv.into), ka = eje(cv.ka), kb = eje(cv.kb);
       if (cv.tipo !== "tarugo" && cv.tipo !== "tornillo") return [];
       const mm = modeloPara(cv.tipo);
-      if (mm && mm.geo) return mallaModelo(mm, cv.cen, ax, ka, kb, cv.d, -Math.min(cv.prof * 0.25, 3));
-      const prot = cv.tipo === "tarugo" ? Math.min(cv.prof * 0.25, 3) : 0;
+      // el tarugo queda enrasado dentro de su perforación (sin sobresalir de la cara)
+      if (mm && mm.geo) return mallaModelo(mm, cv.cen, ax, ka, kb, cv.d, 0);
+      const prot = 0;
       const t = prisma(cv.cen, ax, ka, kb, "circ", cv.d / 2, 0, 0, -prot, cv.prof, { capF: true, cull: true });
       if (cv.tipo === "tornillo") t.push(...prisma(cv.cen, ax, ka, kb, "circ", cv.d * 0.9, 0, 0, -cv.d * 0.45, 0, { capF: true, cull: true }));
       return t;
@@ -9989,7 +10020,7 @@ const Editor = (function () {
       const ancho = rect ? Number(mk.ly) : d, largo = rect ? Number(mk.lx) : d;
       const into = cara2 ? -1 : 1;
       return { ti, ka, kb, cen, into, vis: cara2, rect, forma: rect ? "rect" : "circ", d, ancho, largo, prof, T: g.dims[ti], tipo: mk.tipo,
-               r: Math.max(d / 2, MINR), hA: rect ? largo / 2 : Math.max(largo / 2, MINR), hB: rect ? Math.max(ancho / 2, 2 / kS) : Math.max(ancho / 2, MINR), dim: rect ? `${fz(largo)} × ${fz(ancho)}` : `Ø${fz(d)}` };
+               r: Math.max(d / 2, MINR), hA: rect ? largo / 2 : Math.max(largo / 2, MINR), hB: rect ? Math.max(ancho / 2, 4 / kS) : Math.max(ancho / 2, MINR), dim: rect ? `${fz(largo)} × ${fz(ancho)}` : `Ø${fz(d)}` };
     };
     // ---- capa 2: cotas y etiquetas (siempre encima) ----
     const txtF = (x, y, h, s, neg) => ({ t: "T", x, y, h, s, neg: !!neg, bg: true });
@@ -10078,45 +10109,42 @@ const Editor = (function () {
         marcasDe(f).forEach(mk => {
           const cv = cavidadDe(g, mk);
           const ax = mul(eje(cv.ti), cv.into), ka = eje(cv.ka), kb = eje(cv.kb);
-          // aviso: la perforación debe quedar completa dentro de la pieza (en los dos ejes de su cara)
-          const dentroPieza = cv.cen[cv.ka] - cv.hA >= g.lo[cv.ka] - 0.5 && cv.cen[cv.ka] + cv.hA <= g.hi[cv.ka] + 0.5 && cv.cen[cv.kb] - cv.hB >= g.lo[cv.kb] - 0.5 && cv.cen[cv.kb] + cv.hB <= g.hi[cv.kb] + 0.5;
-          if (en && detalle && !dentroPieza) avisos.push(`${f.nombre}: ${ETQ[cv.tipo] || cv.tipo} ${cv.dim} queda fuera de la pieza`);
           if (en && detalle) {
             num++;
-            lista.push({ n: num, s: `${ETQ[cv.tipo] || cv.tipo} ${cv.dim} · prof. ${fz(cv.prof)}${cv.vis ? "" : " (cara oculta)"} — ${f.nombre}${dentroPieza ? "" : " · AVISO: FUERA DE LA PIEZA"}` });
+            lista.push({ n: num, s: `${ETQ[cv.tipo] || cv.tipo} ${cv.dim} · prof. ${fz(cv.prof)}${cv.vis ? "" : " (cara oculta)"} — ${f.nombre}` });
           }
           // perforación detrás de otra pieza (en su posición de la hoja): no se dibuja; el resto de la pieza sí
-          if (!explo && tapada(cv.cen, f.nombre)) return;
-          if (!cv.vis) {   // cara oculta: solo se dibuja si la perforación pertenece al paso actual (contorno discontinuo)
-            if (en && detalle) items.push({ t: "P", pts: anillo(cv.cen, ax, ka, kb, cv.forma, 0, cv.r, cv.hA, cv.hB).map(P3), cerr: true, trazo: "H" });
-            return;
-          }
+          // visibilidad real: cada elemento de la perforación se dibuja solo si no queda tapado por otra pieza (lo tapado no se ve)
+          const vista = P => explo || !tapada(P, f.nombre);
+          const vistaT = tr => vista([(tr.p[0][0] + tr.p[1][0] + tr.p[2][0]) / 3, (tr.p[0][1] + tr.p[1][1] + tr.p[2][1]) / 3, (tr.p[0][2] + tr.p[1][2] + tr.p[2][2]) / 3]);
+          if (!cv.vis) return;   // cara oculta: la perforación no se dibuja (ni su contorno discontinuo)
           // cavidad: paredes interiores visibles y fondo oscuro
           // interior de la boca en tono oscuro (la cara tapa el resto del fondo); luego solo las paredes visibles desde este punto de vista
-          items.push({ t: "P", pts: anillo(cv.cen, ax, ka, kb, cv.forma, 0, cv.r, cv.hA, cv.hB).map(P3), cerr: true, col: [0.45, 0.45, 0.45], trazo: "N" });
+          if (vista(cv.cen)) items.push({ t: "P", pts: anillo(cv.cen, ax, ka, kb, cv.forma, 0, cv.r, cv.hA, cv.hB).map(P3), cerr: true, col: [0.45, 0.45, 0.45], trazo: "N" });
           prisma(cv.cen, ax, ka, kb, cv.forma, cv.r, cv.hA, cv.hB, 0, cv.prof, { flip: true, capB: false, cull: true })
-            .filter(visible).sort((a, b) => cdep(a) - cdep(b)).forEach(t => top.push(triPoly(t)));
+            .filter(visible).filter(vistaT).sort((a, b) => cdep(a) - cdep(b)).forEach(t => top.push(triPoly(t)));
           // contorno: boca completa; del fondo y de las paredes solo se ve lo que cae dentro de la boca desde este punto de vista (la cara tapa el resto)
-          const boca = anillo(cv.cen, ax, ka, kb, cv.forma, 0, cv.r, cv.hA, cv.hB).map(P3);
-          top.push({ t: "P", pts: boca, cerr: true, trazo: "A" });
+          const boca3 = anillo(cv.cen, ax, ka, kb, cv.forma, 0, cv.r, cv.hA, cv.hB);
+          boca3.forEach((b, q) => { const b2 = boca3[(q + 1) % boca3.length]; if (vista(mul(add(b, b2), 0.5))) top.push({ t: "P", pts: [P3(b), P3(b2)], cerr: false, trazo: "A" }); });
           const dotv = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2], dV = dotv(V, ax);
           const dentro = B3 => {   // rayo desde el punto del fondo hacia el observador: ¿sale por la boca?
             const lam = cv.prof / (Math.abs(dV) || 1), R = add(B3, mul(V, lam)), rel = sub(R, cv.cen), u1 = dotv(rel, ka), v1 = dotv(rel, kb);
             return cv.forma === "circ" ? (u1 * u1 + v1 * v1) <= cv.r * cv.r + 1e-6 : (Math.abs(u1) <= cv.hA + 1e-6 && Math.abs(v1) <= cv.hB + 1e-6);
           };
-          const N = 36, fondo3 = Array.from({ length: N + 1 }, (_, q) => { const an = q / N * 2 * Math.PI; return add(cv.cen, add(mul(ax, cv.prof), add(mul(ka, cv.r * Math.cos(an)), mul(kb, cv.r * Math.sin(an))))); });
+          // fondo con la misma forma que la boca (círculo o rectángulo de la ranura)
+          const fondo3 = anillo(cv.cen, ax, ka, kb, cv.forma, cv.prof, cv.r, cv.hA, cv.hB), N = fondo3.length;
           const esV = fondo3.map(dentro);
-          for (let q = 0; q < N; q++) if (esV[q] && esV[q + 1]) top.push({ t: "P", pts: [P3(fondo3[q]), P3(fondo3[q + 1])], cerr: false, trazo: "A" });
-          [0, Math.floor(N / 2)].forEach(q => { if (esV[q]) top.push({ t: "P", pts: [P3(cv.cen), P3(fondo3[q])], cerr: false, trazo: "A" }); });
+          for (let q = 0; q < N; q++) { const q2 = (q + 1) % N; if (esV[q] && esV[q2] && vista(mul(add(fondo3[q], fondo3[q2]), 0.5))) top.push({ t: "P", pts: [P3(fondo3[q]), P3(fondo3[q2])], cerr: false, trazo: "A" }); }
+          if (cv.forma === "circ") { [0, Math.floor(N / 2)].forEach(q => { if (esV[q] && vista(mul(add(cv.cen, fondo3[q]), 0.5))) top.push({ t: "P", pts: [P3(cv.cen), P3(fondo3[q])], cerr: false, trazo: "A" }); }); }
+          else { const bocaR = anillo(cv.cen, ax, ka, kb, cv.forma, 0, cv.r, cv.hA, cv.hB); bocaR.forEach((b, q) => { if (esV[q] && vista(mul(add(b, fondo3[q]), 0.5))) top.push({ t: "P", pts: [P3(b), P3(fondo3[q])], cerr: false, trazo: "A" }); }); }
           // herraje 3D dentro de la perforación (tarugo, tornillo o modelo cargado)
-          herrajeDe(cv).filter(visible).sort((a, b) => cdep(a) - cdep(b)).forEach(t => top.push(triPoly(t)));
+          herrajeDe(cv).filter(visible).filter(vistaT).sort((a, b) => cdep(a) - cdep(b)).forEach(t => top.push(triPoly(t)));
           if (en && detalle && pocos) {   // profundidad a lo largo del eje, en la capa de cotas
             const F = P3(cv.cen), B = P3(add(cv.cen, mul(ax, cv.prof))), dx = B[0] - F[0], dy = B[1] - F[1], L = Math.hypot(dx, dy) || 1;
             const off = [-dy / L * 9, dx / L * 9], F2 = [F[0] + off[0], F[1] + off[1]], B2 = [B[0] + off[0], B[1] + off[1]];
             top.push({ t: "P", pts: [F, F2], cerr: false, trazo: "C" }, { t: "P", pts: [B, B2], cerr: false, trazo: "C" }, { t: "P", pts: [F2, B2], cerr: false, trazo: "C" });
           }
         });
-        if (en && detalle && curSet.size === 1) cotasOps(g, top);
         // guía punteada de montaje: une cada perforación desplazada con su sitio final, solo sobre el eje de salida
         // unión punteada: del agujero que se monta a su pareja en la pieza fija (mismo tipo y Ø, misma posición en los ejes que no son el de salida)
         if (explo) marcasDe(f).forEach(mk => {
@@ -10130,11 +10158,21 @@ const Editor = (function () {
               if (ejesJ.every(j => Math.abs(c2.cen[j] - Ho[j]) < 1)) pareja = c2.cen;
             });
           });
-          // unión punteada en tramos paralelos a los ejes (sin diagonales): primero a lo largo de la pieza, después frente-atrás (espesor)
-          const meta = pareja || Ho, delta = [0, 1, 2].map(j => meta[j] - cv.cen[j]);
-          const orden = [0, 1, 2].filter(j => Math.abs(delta[j]) > 0.5).sort((x, y) => (x === cv.ti) - (y === cv.ti) || g.dims[y] - g.dims[x]);
-          let cur = cv.cen.slice();
-          orden.forEach(j => { const nxt = cur.slice(); nxt[j] = meta[j]; top.push({ t: "P", pts: [P3(cur), P3(nxt)], cerr: false, trazo: "G" }); cur = nxt; });
+          // espacio de unión: tarugo entre la boca de la pieza que se monta y la de su pareja; dos contornos punteados delimitan el tramo donde se ve el tarugo
+          const meta = pareja || Ho, dv = sub(meta, cv.cen), dl = Math.hypot(dv[0], dv[1], dv[2]);
+          if (dl > 0.5) {
+            const u = mul(dv, 1 / dl), r0 = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+            const p = unit([u[1] * r0[2] - u[2] * r0[1], u[2] * r0[0] - u[0] * r0[2], u[0] * r0[1] - u[1] * r0[0]]);
+            const q = unit([u[1] * p[2] - u[2] * p[1], u[2] * p[0] - u[0] * p[2], u[0] * p[1] - u[1] * p[0]]);
+            // tramo visible del tarugo: entre dos tramos punteados de proyección (pieza -> tarugo, tarugo -> pieza pareja)
+            const f0 = 0.3, f1 = 0.7, a0 = add(cv.cen, mul(u, dl * f0)), b0 = add(cv.cen, mul(u, dl * f1));
+            const rA = anillo(a0, u, p, q, "circ", 0, cv.r, 0, 0), rB = anillo(b0, u, p, q, "circ", 0, cv.r, 0, 0);
+            prisma(a0, u, p, q, "circ", cv.r, 0, 0, 0, dl * (f1 - f0), { capF: true, cull: true }).filter(visible).forEach(tp => top.push(triPoly(tp)));
+            top.push({ t: "P", pts: rA.map(P3), cerr: true, trazo: "A" }, { t: "P", pts: rB.map(P3), cerr: true, trazo: "A" });
+            [0, 9].forEach(k => top.push({ t: "P", pts: [P3(rA[k]), P3(rB[k])], cerr: false, trazo: "A" }));
+            // proyección punteada: desde la boca de la pieza hasta el tarugo y desde el tarugo hasta la pieza pareja
+            top.push({ t: "P", pts: [P3(cv.cen), P3(a0)], cerr: false, trazo: "G" }, { t: "P", pts: [P3(b0), P3(meta)], cerr: false, trazo: "G" });
+          }
         });
         // etiqueta de pieza en estrella (como en el plano de referencia), con línea vertical corta al vértice superior
         // letra estampada sobre la cara vista más grande, proyectada en el plano de la cara; solo en las hojas de paso (el mueble completo no lleva letras)
@@ -10228,7 +10266,6 @@ const Editor = (function () {
       const ordG = ordenProf(grupos), out = (detalle ? [...ordG.filter(g => !g.en), ...ordG.filter(g => g.en)] : ordG).flatMap(g => g.items);
       out.push(...top, ...triedro());
       if (sal) out.push(txtF(PX + 48, PY + 8, 7, `Salida de la pieza solo sobre el eje ${sal}`));
-      avisos.forEach((a, k) => out.push(txtF(PX + 48, PY + 18 + k * 9, 6.5, "AVISO: " + a)));
       return { ops: out, lista, sal, avisos };
     }
     // ---- corte a escala real de la perforación o ranura ----
@@ -10240,8 +10277,6 @@ const Editor = (function () {
       ops.push({ t: "P", pts: [[cx - hw, Y + hB2], [cx - hw, Y + hB2 - pr2], [cx + hw, Y + hB2 - pr2], [cx + hw, Y + hB2]], cerr: false, trazo: "A" });
       ops.push({ t: "P", pts: [[cx - hw, Y + hB2 - pr2], [cx + hw, Y + hB2 - pr2]], cerr: false, trazo: "A" });
       if (cv.tipo === "tarugo") ops.push({ t: "P", pts: [[cx - hw + 0.8, Y + hB2 + 3], [cx - hw + 0.8, Y + hB2 - pr2], [cx + hw - 0.8, Y + hB2 - pr2], [cx + hw - 0.8, Y + hB2 + 3]], cerr: true, relleno: "g", trazo: "A" });
-      ops.push(txtF(cx - 12, Y + hB2 + 6, 6.5, cv.rect ? `${fz(cv.ancho)} mm` : `Ø${fz(cv.d)}`));
-      ops.push(txtF(X - 14, Y + hB2 / 2 - 2, 6.5, `T${fz(cv.T)}`));
       return { ops, w: wB + 40, h: hB2 + 32, label: `${ETQ[cv.tipo] || cv.tipo} ${cv.rect ? fz(cv.largo) + " × " + fz(cv.ancho) : "Ø" + fz(cv.d)}` };
     };
     // ---- herrajes 3D sombreados (panel del paso y resumen del módulo) ----
@@ -11426,17 +11461,95 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     }
     return out;
   }
-  // muescas que los vaciados dejan en un costado (cara de canto): polígonos [s,z] en el marco del costado; ax = eje local normal, dir = ±1
-  function muescasLado(it, ax, dir) {
-    const D = [it.l, it.h, it.p], c0 = it.cortes[0], t = c0.t, ua = c0.ua, vb = c0.vb; if (ax !== ua && ax !== vb) return null;
-    const axi = ax === ua ? 0 : 1, oa = ax === ua ? vb : ua, h = D[ax] / 2, cl = (v, m) => Math.max(-m, Math.min(m, v)), out = [];
-    it.cortes.forEach(c => {
-      const pg = poligonoCorte(c, D).map(q => [cl(q[0], D[ua] / 2), cl(q[1], D[vb] / 2)]), ct = pg.filter(q => Math.abs(q[axi] - dir * h) < 0.01); if (ct.length < 2) return;
-      const ss = ct.map(q => q[1 - axi]), s0 = Math.min(...ss), s1 = Math.max(...ss); if (s1 - s0 < 0.05) return;
-      const z0 = c.sg * D[t] / 2, z1 = c.pasante ? -z0 : z0 - c.sg * Math.min(c.prof, D[t]), za = Math.min(z0, z1), zb = Math.max(z0, z1);
-      out.push([[s0, za], [s1, za], [s1, zb], [s0, zb]]);
+  const ALERTAS_CORTE = new Map();   // id de pieza → alertas de mecanizados que se cruzan (se muestran en el árbol del editor)
+  // ---------- vaciados y perforaciones en cualquier cara ----------
+  // huella de cada corte en el marco de su cara de entrada (coordenadas centradas [ua, vb]), recortada al tablero; z0/z1 = fondo en su eje de espesor c.t
+  function recortarPoligono(pg, hx, hy) {   // Sutherland-Hodgman contra el rectángulo [-hx,hx]×[-hy,hy]
+    let out = pg;
+    const corte = (a, b, k, v) => { const s = (v - a[k]) / (b[k] - a[k]); return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]; };
+    const clip = (dentro, k, v) => { const res = []; for (let i = 0; i < out.length; i++) { const a = out[i], b = out[(i + 1) % out.length], ia = dentro(a), ib = dentro(b); if (ia) res.push(a); if (ia !== ib) res.push(corte(a, b, k, v)); } out = res; };
+    clip(q => q[0] <= hx, 0, hx); clip(q => q[0] >= -hx, 0, -hx); clip(q => q[1] <= hy, 1, hy); clip(q => q[1] >= -hy, 1, -hy);
+    return out;
+  }
+  function huellasCortes(it) {
+    const D = [it.l, it.h, it.p], out = [];
+    (it.cortes || []).forEach(c => {
+      const H = [D[c.ua] / 2, D[c.vb] / 2];
+      const pg = recortarPoligono(poligonoCorte(c, D).map(q => [q[0], q[1]]), H[0], H[1]);
+      if (pg.length < 3) return;
+      const z0 = c.sg * D[c.t] / 2, z1 = c.pasante ? -z0 : z0 - c.sg * Math.min(c.prof, D[c.t]);
+      out.push({ c, pg, z0, z1, H });
     });
-    return { oa, t, notches: out };
+    return out;
+  }
+  // polígonos de los huecos que quedan en la cara (a, sg): perforaciones que entran por ella y cortes de otra cara que la atraviesan (muescas)
+  function polisCara(hs, D, a, sg) {
+    const p = (a + 1) % 3, q = (a + 2) % 3, polys = [], pos = o => [o[p], o[q]];
+    hs.forEach(h => {
+      const c = h.c;
+      if (c.t === a) {
+        if (c.sg === sg || c.pasante) polys.push(h.pg.map(v => { const o = [0, 0, 0]; o[c.ua] = v[0]; o[c.vb] = v[1]; return pos(o); }));
+        return;
+      }
+      if (a !== c.ua && a !== c.vb) return;
+      const ia = a === c.ua ? 0 : 1, other = ia === 0 ? c.vb : c.ua, plano = sg * D[a] / 2;
+      const vals = h.pg.filter(v => Math.abs(v[ia] - plano) < 1e-6).map(v => v[1 - ia]);
+      if (vals.length < 2) return;
+      const b0 = Math.min(...vals), b1 = Math.max(...vals), zl = Math.min(h.z0, h.z1), zh = Math.max(h.z0, h.z1);
+      const P = (b, z) => { const o = [0, 0, 0]; o[a] = plano; o[other] = b; o[c.t] = z; return pos(o); };
+      polys.push([P(b0, zl), P(b1, zl), P(b1, zh), P(b0, zh)]);
+    });
+    return { p, q, polys, W: D[p], H: D[q] };
+  }
+  // muescas/huecos en un costado de canto (ax, dir): mismo cálculo que las caras, en el marco (oa, t) del costado
+  function muescasLado(it, ax, dir) {
+    const D = [it.l, it.h, it.p], f = polisCara(huellasCortes(it), D, ax, dir);
+    return { oa: f.p, t: f.q, notches: f.polys };
+  }
+  // alertas: perforaciones o vaciados de una misma pieza que se cruzan (se muestrean bordes y fondos de cada corte)
+  function alertasCortes(it) {
+    const hs = huellasCortes(it), out = [];
+    const enPg = (pg, x, y) => { let d = false; for (let i = 0, j = pg.length - 1; i < pg.length; j = i++) { const a = pg[i], b = pg[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) d = !d; } return d; };
+    const dentro = (h, P) => { const z = P[h.c.t], lo = Math.min(h.z0, h.z1) - 0.2, hi = Math.max(h.z0, h.z1) + 0.2; return z >= lo && z <= hi && enPg(h.pg, P[h.c.ua], P[h.c.vb]); };
+    const muestras = h => { const pts = []; h.pg.forEach((v, i) => { const w = h.pg[(i + 1) % h.pg.length], m = [(v[0] + w[0]) / 2, (v[1] + w[1]) / 2]; [v, m].forEach(q => [h.z0, (h.z0 + h.z1) / 2, h.z1].forEach(z => { const o = [0, 0, 0]; o[h.c.ua] = q[0]; o[h.c.vb] = q[1]; o[h.c.t] = z; pts.push(o); })); }); return pts; };
+    const nom = h => h.c.nombre || ("corte " + (h.c.i != null ? h.c.i + 1 : ""));
+    for (let i = 0; i < hs.length; i++) for (let j = i + 1; j < hs.length; j++) {
+      const A = hs[i], B = hs[j];
+      if (muestras(A).some(P => dentro(B, P)) || muestras(B).some(P => dentro(A, P))) out.push(`${nom(A)} y ${nom(B)} se cruzan`);
+    }
+    return out;
+  }
+  // cuerpo con los vaciados tallados en todas sus caras: caras (recorte con huecos y muescas), paredes y fondo de cada corte
+  function geomCortes(it) {
+    const D = [it.l, it.h, it.p], hs = huellasCortes(it), P = [], tri = (a, b, c) => P.push(...a, ...b, ...c), EPS = 0.01;
+    for (let a = 0; a < 3; a++) [1, -1].forEach(sg => {
+      const f = polisCara(hs, D, a, sg), T = recortar(f.W, f.H, f.polys);
+      for (let i = 0; i < T.length; i += 6) {
+        const m = (x, y) => { const o = [0, 0, 0]; o[a] = sg * D[a] / 2; o[f.p] = x; o[f.q] = y; return o; };
+        tri(m(T[i], T[i + 1]), m(T[i + 2], T[i + 3]), m(T[i + 4], T[i + 5]));
+      }
+    });
+    hs.forEach(h => {
+      const c = h.c, pt = (v, z) => { const o = [0, 0, 0]; o[c.ua] = v[0]; o[c.vb] = v[1]; o[c.t] = z; return o; };
+      const enBorde = (u, v) => [0, 1].some(k => [-1, 1].some(s => Math.abs(u[k] - s * h.H[k]) < EPS && Math.abs(v[k] - s * h.H[k]) < EPS));
+      const pg = h.pg;
+      for (let i = 0; i < pg.length; i++) { const a = pg[i], b = pg[(i + 1) % pg.length]; if (enBorde(a, b)) continue; tri(pt(a, h.z0), pt(b, h.z0), pt(b, h.z1)); tri(pt(a, h.z0), pt(b, h.z1), pt(a, h.z1)); }
+      if (!c.pasante) {
+        const fg = new THREE.ShapeGeometry(new THREE.Shape(pg.map(q => new THREE.Vector2(q[0], q[1])))), pa = fg.attributes.position.array, ix = fg.index ? fg.index.array : null, n = ix ? ix.length : pa.length / 3;
+        const v = k => { const j = (ix ? ix[k] : k) * 3; return pt([pa[j], pa[j + 1]], h.z1); };
+        for (let i = 0; i < n; i += 3) tri(v(i), v(i + 1), v(i + 2));
+      }
+    });
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals();
+    const nr = g.attributes.normal.array, uv = new Float32Array(P.length / 3 * 2), k = 1 / 600, eje = ["x", "y", "z"];
+    for (let i = 0; i < P.length / 3; i++) {   // textura plana, con la veta de la pieza
+      const ax = [Math.abs(nr[i * 3]), Math.abs(nr[i * 3 + 1]), Math.abs(nr[i * 3 + 2])], d = ax.indexOf(Math.max(...ax)), pr = d === 2 ? [0, 1] : d === 1 ? [0, 2] : [2, 1];
+      let a = P[i * 3 + pr[0]] * k, b = P[i * 3 + pr[1]] * k;
+      if (it.veta && eje[pr[1]] === it.veta) { const q = a; a = b; b = q; }
+      uv[i * 2] = a; uv[i * 2 + 1] = b;
+    }
+    g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    return g;
   }
   // perfil: la sección del DXF extruida al largo; se escala a las medidas reales de la pieza (por si cambiaron)
   // sección de la corredera Häfele full extension (u = desde el costado, v = altura; tomada del DXF del fabricante): miembro del mueble, intermedio y del cajón
@@ -11459,44 +11572,6 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       const c = [pos.getX(i), pos.getY(i), pos.getZ(i)], n = [Math.abs(nr.getX(i)), Math.abs(nr.getY(i)), Math.abs(nr.getZ(i))], d = n.indexOf(Math.max(...n));
       if (d === L) { uv[i * 2] = c[EA[0]] * k; uv[i * 2 + 1] = c[EA[1]] * k; }
       else { const otro = d === EA[0] ? EA[1] : EA[0]; uv[i * 2] = c[L] * k; uv[i * 2 + 1] = c[otro] * k; }
-    }
-    g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    return g;
-  }
-  function geomCortes(it) {
-    const D = [it.l, it.h, it.p], t = it.cortes[0].t, ua = it.cortes[0].ua, vb = it.cortes[0].vb, hx = D[ua] / 2, hy = D[vb] / 2, EPS = 0.01;
-    const P = [], puntos = (o) => o, tri = (a, b, c) => P.push(...a, ...b, ...c);
-    const cl = (v, m) => Math.max(-m, Math.min(m, v));
-    const lim = it.cortes.map(c => {   // polígono de cada vaciado, recortado al tablero y sin puntos repetidos
-      const pg = []; poligonoCorte(c, D).forEach(q => { const p = [cl(q[0], hx), cl(q[1], hy)], u = pg[pg.length - 1]; if (!u || Math.hypot(u[0] - p[0], u[1] - p[1]) > 1e-3) pg.push(p); });
-      return { c, pg };
-    }).filter(o => o.pg.length >= 3);
-    const mapa = (ejeN, valN, ejeA, ejeB) => (x, y) => { const o = [0, 0, 0]; o[ejeN] = valN; o[ejeA] = x; o[ejeB] = y; return o; };
-    // 1) las dos caras grandes (con los vaciados abiertos)
-    [1, -1].forEach(sg => {
-      const polys = lim.filter(o => o.c.sg === sg || o.c.pasante).map(o => o.pg), m = mapa(t, sg * D[t] / 2, ua, vb), T = recortar(D[ua], D[vb], polys);
-      for (let i = 0; i < T.length; i += 6) tri(m(T[i], T[i + 1]), m(T[i + 2], T[i + 3]), m(T[i + 4], T[i + 5]));
-    });
-    // 2) los cuatro costados; si el vaciado llega al borde, el costado queda con su muesca (se ve el ruteo desde el canto)
-    [[ua, vb, hx], [vb, ua, hy]].forEach(([ax, oa, h], axi) => [1, -1].forEach(dir => {
-      const notches = muescasLado(it, ax, dir).notches;
-      const m = (x, y) => { const q = [0, 0, 0]; q[ax] = dir * D[ax] / 2; q[oa] = x; q[t] = y; return q; }, T = recortar(D[oa], D[t], notches);
-      for (let i = 0; i < T.length; i += 6) tri(m(T[i], T[i + 1]), m(T[i + 2], T[i + 3]), m(T[i + 4], T[i + 5]));
-    }));
-    // 3) paredes y fondo de cada vaciado (las paredes que caen justo sobre el borde quedan abiertas)
-    const enBorde = (a, b) => [0, 1].some(k => [-1, 1].some(s => Math.abs(a[k] - s * (k ? hy : hx)) < EPS && Math.abs(b[k] - s * (k ? hy : hx)) < EPS));
-    lim.forEach(({ c, pg }) => {
-      const z0 = c.sg * D[t] / 2, z1 = c.pasante ? -z0 : z0 - c.sg * Math.min(c.prof, D[t]), pt = (q, z) => { const o = [0, 0, 0]; o[ua] = q[0]; o[vb] = q[1]; o[t] = z; return o; };
-      for (let i = 0; i < pg.length; i++) { const a = pg[i], b = pg[(i + 1) % pg.length]; if (enBorde(a, b)) continue; tri(pt(a, z0), pt(b, z0), pt(b, z1)); tri(pt(a, z0), pt(b, z1), pt(a, z1)); }
-      if (!c.pasante) { const fg = new THREE.ShapeGeometry(new THREE.Shape(pg.map(q => new THREE.Vector2(q[0], q[1])))), pa = fg.attributes.position.array, ix = fg.index ? fg.index.array : null, n = ix ? ix.length : pa.length / 3; for (let i = 0; i < n; i += 3) { const v = k => { const j = (ix ? ix[i + k] : i + k) * 3; return pt([pa[j], pa[j + 1]], z1); }; tri(v(0), v(1), v(2)); } }
-    });
-    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals();
-    const nr = g.attributes.normal.array, uv = new Float32Array(P.length / 3 * 2), k = 1 / 600, eje = ["x", "y", "z"];
-    for (let i = 0; i < P.length / 3; i++) {   // textura plana, con la veta de la pieza
-      const ax = [Math.abs(nr[i * 3]), Math.abs(nr[i * 3 + 1]), Math.abs(nr[i * 3 + 2])], d = ax.indexOf(Math.max(...ax)), pr = d === 2 ? [0, 1] : d === 1 ? [0, 2] : [2, 1];
-      let a = P[i * 3 + pr[0]] * k, b = P[i * 3 + pr[1]] * k;
-      if (it.veta && eje[pr[1]] === it.veta) { const q = a; a = b; b = q; }
-      uv[i * 2] = a; uv[i * 2 + 1] = b;
     }
     g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     return g;
@@ -11562,7 +11637,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       if (it.uso === "fachada" && !esc.aj.puertas) return;
       let g, cortada = false;
       if (it.perfil) { try { g = geomPerfil(it); cortada = true; } catch (e) { g = null; console.warn("MODULUM: no se pudo dibujar el perfil", e); } }
-      else if (it.cortes && it.cortes.length) { try { g = geomCortes(it); cortada = true; } catch (e) { g = null; console.warn("MODULUM: no se pudo dibujar el vaciado real", e); } }
+      else if (it.cortes && it.cortes.length) { try { g = geomCortes(it); cortada = true; it.alertas = alertasCortes(it); if (it.alertas.length) ALERTAS_CORTE.set(it.id, it.alertas); else ALERTAS_CORTE.delete(it.id); } catch (e) { g = null; console.warn("MODULUM: no se pudo dibujar el vaciado real", e); } }
       if (!g) g = new THREE.BoxGeometry(it.l, it.h, it.p);
       const tx = textura(it.tex), sel = instSel || it.id === esc.sel;
       const nuc = !cortada && it.sus ? nucleoTex(it.sus) : null;   // tablero: las caras de canto sin tapacanto muestran el núcleo del sustrato
@@ -11652,7 +11727,9 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
           m.add(o);
         } catch (x) { /* sin 3D real (pruebas) */ }
       });
-      const borde = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: sel ? 0xe08a00 : 0x5d5547 }));
+      // contorno de la pieza: en piezas con vaciados/perforaciones solo el borde exterior (sin líneas proyectadas sobre la cara)
+      const bordeG = cortada && !it.perfil ? new THREE.BoxGeometry(it.l, it.h, it.p) : g;
+      const borde = new THREE.LineSegments(new THREE.EdgesGeometry(bordeG), new THREE.LineBasicMaterial({ color: sel ? 0xe08a00 : 0x5d5547 }));
       m.add(borde);
       if (esc.aj.cantos) (it.cantos || []).forEach(c => {
         const t = 1.6; let w, h, d, px = 0, py = 0, pz = 0;
