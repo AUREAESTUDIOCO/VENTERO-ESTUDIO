@@ -9410,7 +9410,9 @@ const Editor = (function () {
       <p class="nota">Las fotos y la firma son opcionales: sin fotos la portada sale en negro con el nombre de VENTERO ESTUDIO. La firma se recuerda para las próximas escenas.</p></details>
       <details style="margin-top:12px"${soloLectura ? "" : " open"}><summary><b>Condiciones que salen en el PDF para el cliente</b></summary>
       <div style="display:grid;gap:8px;margin-top:6px"><div><label>Forma de pago</label><input data-pn="pago" value="${esc(R.notas.pago)}"${dis}></div><div><label>Tiempo de entrega</label><input data-pn="entrega" value="${esc(R.notas.entrega)}"${dis}></div><div><label>Otras condiciones</label><input data-pn="cond" value="${esc(R.notas.cond)}"${dis}></div></div></details>
+      <p style="margin:12px 0 0"><button class="btn" type="button" data-costo-guardar${escProy ? "" : " disabled"}>Guardar costo como presupuesto del proyecto</button> <span class="nota">${escProy ? "Guarda el costo directo para comparar con el almacén." : "La escena no tiene proyecto asignado."}</span></p>
       <p style="margin:12px 0 0"><button class="btn primary" type="button" data-prespdf="cliente" title="Cotización para el cliente: partidas, valores, IVA, total y condiciones">Cotización para el cliente (PDF)</button> <button class="btn" type="button" data-prespdf="costos" title="Hoja interna con el costo de cada módulo: tablero, cantos, herrajes, mano de obra, A, I, U y margen">Hoja de costos (PDF, interna)</button></p>`;
+    window.ULT_PRES = { R, proy: escProy };
     $("co-p-pres").innerHTML = h;
   }
   function imagenAJpeg(file, max) {   // cualquier imagen → JPEG reducido (el PDF solo incrusta JPEG)
@@ -12785,7 +12787,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   const TIPOS = { material: "Material", tablero: "Tablero", canto: "Canto", herraje: "Herraje", insumo: "Insumo" };
   const EST_OC = { borrador: "Borrador", enviada: "Enviada", parcial: "Recibida parcial", recibida: "Recibida", cancelada: "Cancelada" };
   const EST_SOL = { pendiente: "Pendiente", aprobada: "Aprobada", parcial: "Entrega parcial", entregada: "Entregada", rechazada: "Rechazada" };
-  const VISTAS = [["exist", "Existencias"], ["mov", "Movimientos"], ["oc", "Órdenes de compra"], ["sol", "Solicitudes"]];
+  const VISTAS = [["exist", "Existencias"], ["mov", "Movimientos"], ["oc", "Órdenes de compra"], ["sol", "Solicitudes"], ["costos", "Costos por proyecto"]];
   const S = { vista: "exist", filtro: "todos", cat: [], mapa: new Map(), recOC: null, entSol: null, nuevaOC: false, nuevaSol: false };
   const f2 = n => Number(n || 0).toLocaleString("es-CO", { maximumFractionDigits: 2 });
   const H = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -12817,6 +12819,13 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     const { data, error } = await db.from("almacen_existencias").select("item_tipo,item_id,existencia");
     if (error) throw error;
     return new Map(data.map(r => [K(r.item_tipo, r.item_id), Number(r.existencia)]));
+  }
+  // costo promedio ponderado de compra de un artículo (promedio de sus entradas)
+  async function costoPromedio(tipo, id) {
+    const { data, error } = await db.from("almacen_movimientos").select("cantidad,costo_unitario").eq("item_tipo", tipo).eq("item_id", id).eq("tipo", "entrada");
+    if (error) throw error;
+    const q = data.reduce((a, r) => a + Number(r.cantidad), 0), v = data.reduce((a, r) => a + Number(r.cantidad) * Number(r.costo_unitario), 0);
+    return q > 0 ? v / q : 0;
   }
   async function registrar(m) {
     const { error } = await db.from("almacen_movimientos").insert(m);
@@ -12854,22 +12863,30 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   }
 
   // ---------- Movimientos ----------
+  const extraMov = tipo => tipo === "salida"
+    ? `<label>Destino <select id="al-mdest"><option value="">— elige —</option><option value="general">Consumo general (taller)</option>${(S.proys || []).map(x => `<option value="${H(x.id)}">${H(x.nombre || x.numero || x.id)}</option>`).join("")}</select></label>`
+    : `<label>Costo unitario de compra <input id="al-mcosto" type="number" min="0" step="any" placeholder="Obligatorio"></label>`;
+  const nombreProy = id => { const p = (S.proys || []).find(x => x.id === id); return p ? (p.nombre || p.numero || p.id) : ""; };
   async function vistaMov() {
-    const { data, error } = await db.from("almacen_movimientos").select("*").order("fecha", { ascending: false }).limit(200);
-    if (error) throw error;
+    const [mv, pr] = sinErr(await Promise.all([
+      db.from("almacen_movimientos").select("*").order("fecha", { ascending: false }).limit(200),
+      db.from("proyectos").select("*")]));
+    S.proys = pr.data;
     pinta(cabeza() + `<div class="card" style="margin:12px 0;padding:12px">
         <h3 style="margin:0 0 8px">Registrar movimiento</h3>
-        <div style="display:grid;grid-template-columns:150px minmax(240px,2fr) 130px 1fr auto;gap:8px;align-items:end">
+        <div style="display:grid;grid-template-columns:150px minmax(240px,2fr) 110px minmax(200px,1fr) 1fr auto;gap:8px;align-items:end">
           <label>Tipo <select id="al-mtipo"><option value="entrada">Entrada</option><option value="salida">Salida</option><option value="ajuste">Ajuste (+/−)</option></select></label>
           <label>Artículo <select id="al-mitem">${opciones()}</select></label>
           <label>Cantidad <input id="al-mcant" type="number" step="any" placeholder="0"></label>
+          <div id="al-mextra">${extraMov("entrada")}</div>
           <label>Nota <input id="al-mnota" placeholder="Ej.: conteo físico de mayo"></label>
           <button type="button" class="btn primary" data-act="mov-guardar">Registrar</button>
         </div></div>` +
-      tabla(["Fecha", "Tipo", "Artículo", "Cantidad", "Origen", "Nota"], data.map(m => {
+      tabla(["Fecha", "Tipo", "Artículo", "Cantidad", "Costo unit.", "Destino", "Origen", "Nota"], mv.data.map(m => {
         const it = S.mapa.get(K(m.item_tipo, m.item_id));
+        const dest = m.proyecto_id ? H(nombreProy(m.proyecto_id)) : m.consumo_general ? "Consumo general" : "";
         return `<tr><td>${new Date(m.fecha).toLocaleString("es-CO")}</td><td>${H(m.tipo)}</td><td>${it ? H(etiq(it)) : "(eliminado)"}</td>
-          <td class="n">${f2(m.cantidad)}${it ? " " + unidad(it) : ""}</td><td>${H(m.origen)}</td><td>${H(m.nota || "")}</td></tr>`; })));
+          <td class="n">${f2(m.cantidad)}${it ? " " + unidad(it) : ""}</td><td class="n">${f2(m.costo_unitario)}</td><td>${dest}</td><td>${H(m.origen)}</td><td>${H(m.nota || "")}</td></tr>`; })));
   }
   async function guardarMov() {
     const tipo = document.getElementById("al-mtipo").value, k = document.getElementById("al-mitem").value;
@@ -12878,9 +12895,21 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     if (c === 0) return alert("Escribe una cantidad distinta de cero.");
     if (tipo !== "ajuste" && c < 0) return alert("Para entradas y salidas escribe la cantidad en positivo.");
     const it = S.mapa.get(k), cant = tipo === "salida" ? -Math.abs(c) : tipo === "entrada" ? Math.abs(c) : c;
+    let proyecto_id = null, consumo_general = false;
+    if (tipo === "salida") {
+      const d = document.getElementById("al-mdest").value;
+      if (!d) return alert("Elige el destino de la salida: un proyecto o consumo general.");
+      if (d === "general") consumo_general = true; else proyecto_id = d;
+    }
+    let costo = 0;
+    if (cant > 0) {   // entradas y ajustes que suman: el costo de compra es obligatorio
+      costo = Number((document.getElementById("al-mcosto") || {}).value) || 0;
+      if (!(costo > 0)) return alert("Escribe el costo unitario de compra: sin costo, el costo real del proyecto queda incompleto.");
+    }
     const ex = (await existencias()).get(k) || 0;
     if (cant < 0 && ex + cant < 0 && !confirm(`Solo hay ${f2(ex)} ${unidad(it)} en existencia. ¿Registrar la salida igual?`)) return;
-    await registrar({ item_tipo: it.tipo, item_id: it.id, cantidad: cant, tipo, origen: "manual", nota });
+    if (cant < 0) costo = await costoPromedio(it.tipo, it.id);
+    await registrar({ item_tipo: it.tipo, item_id: it.id, cantidad: cant, tipo, origen: "manual", nota, costo_unitario: costo, proyecto_id, consumo_general });
     vistaMov();
   }
 
@@ -12942,7 +12971,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       const q = Number(document.querySelector(`[data-rec="${L.id}"]`).value) || 0;
       if (q <= 0) continue;
       if (L.recibido + q > L.cantidad && !confirm(`«${L.descripcion}» pidió ${f2(L.cantidad)} y ya llevas ${f2(L.recibido + q)}. ¿Recibir igual?`)) return;
-      movs.push({ item_tipo: L.item_tipo, item_id: L.item_id, cantidad: q, tipo: "entrada", origen: "oc", origen_id: oid, nota: null });
+      movs.push({ item_tipo: L.item_tipo, item_id: L.item_id, cantidad: q, tipo: "entrada", origen: "oc", origen_id: oid, nota: null, costo_unitario: L.precio_unitario });
       nuevos[L.id] = L.recibido + q;
     }
     if (!movs.length) return alert("No hay cantidades para recibir.");
@@ -13007,13 +13036,15 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   }
   async function entregarSol(sid) {
     const lin = S.lineasSol[sid] || [], EX = await existencias(), movs = [], nuevos = {};
+    const { data: sol, error: esol } = await db.from("solicitudes_material").select("proyecto_id").eq("id", sid).single();
+    if (esol) throw esol;
     for (const L of lin) {
       const q = Number(document.querySelector(`[data-ent="${L.id}"]`).value) || 0;
       if (q <= 0) continue;
       if (L.entregado + q > L.cantidad && !confirm(`«${L.descripcion}» se pidió ${f2(L.cantidad)}. ¿Entregar de más igual?`)) return;
       const ex = EX.get(K(L.item_tipo, L.item_id)) || 0;
       if (ex - q < 0 && !confirm(`«${L.descripcion}»: solo hay ${f2(ex)} en existencia. ¿Entregar igual?`)) return;
-      movs.push({ item_tipo: L.item_tipo, item_id: L.item_id, cantidad: -q, tipo: "salida", origen: "solicitud", origen_id: sid, nota: null });
+      movs.push({ item_tipo: L.item_tipo, item_id: L.item_id, cantidad: -q, tipo: "salida", origen: "solicitud", origen_id: sid, nota: null, costo_unitario: await costoPromedio(L.item_tipo, L.item_id), proyecto_id: sol.proyecto_id || null, consumo_general: !sol.proyecto_id });
       nuevos[L.id] = L.entregado + q;
     }
     if (!movs.length) return alert("No hay cantidades para entregar.");
@@ -13028,8 +13059,64 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     S.entSol = null; vistaSol();
   }
 
+  // ---------- Costos por proyecto: presupuesto guardado contra lo que salió del almacén ----------
+  async function vistaCostos() {
+    const pr = await db.from("proyectos").select("*"); if (pr.error) throw pr.error;
+    S.proys = pr.data;
+    S.proyCostos = S.proyCostos || (pr.data[0] && pr.data[0].id) || "";
+    const sel = S.proyCostos;
+    const proyOpts = pr.data.map(x => `<option value="${H(x.id)}" ${x.id === sel ? "selected" : ""}>${H(x.nombre || x.numero || x.id)}</option>`).join("");
+    let body = "";
+    if (sel) {
+      const [pres, movsR, horasR, gastosR] = sinErr(await Promise.all([
+        db.from("proyecto_presupuestos").select("*").eq("proyecto_id", sel).order("creado_en", { ascending: false }).limit(1),
+        db.from("almacen_movimientos").select("item_tipo,cantidad,costo_unitario").eq("proyecto_id", sel).eq("tipo", "salida"),
+        db.from("proyecto_horas").select("*").eq("proyecto_id", sel).order("fecha", { ascending: false }),
+        db.from("proyecto_gastos").select("*").eq("proyecto_id", sel).order("fecha", { ascending: false })]));
+      const horas = horasR.data, gastos = gastosR.data;
+      const real = { mat: 0, her: 0, mo: 0, otros: 0 };
+      movsR.data.forEach(m => { const v = -Number(m.cantidad) * Number(m.costo_unitario); if (m.item_tipo === "herraje" || m.item_tipo === "insumo") real.her += v; else real.mat += v; });
+      horas.forEach(h => { real.mo += Number(h.horas) * Number(h.tarifa); });
+      gastos.forEach(g => { real.otros += Number(g.monto); });
+      const P0 = pres.data[0];
+      const fila = (t, pv, rv, nota) => { const d = (rv || 0) - (pv || 0); return `<tr><td>${t}</td><td class="n">${P0 ? cop(pv) : "—"}</td><td class="n">${cop(rv)}</td>
+        <td class="n">${P0 && pv ? (d >= 0 ? '<span class="mal">+' : "<span>") + cop(d) + "</span>" : "—"}</td><td>${nota}</td></tr>`; };
+      const hoyS = new Date().toISOString().slice(0, 10);
+      body = (P0 ? `<p class="nota">Presupuesto guardado el ${new Date(P0.creado_en).toLocaleString("es-CO")}.</p>` : `<p class="nota">Este proyecto no tiene presupuesto guardado. Abre su escena, en Presupuesto, y pulsa «Guardar costo como presupuesto del proyecto».</p>`) +
+        tabla(["Concepto", "Presupuestado", "Real", "Diferencia", "Nota"], [
+          fila("Tablero, material y cantos", P0 && P0.c_materiales, real.mat, "Salidas del almacén asignadas al proyecto, al costo promedio de compra."),
+          fila("Herrajes e insumos", P0 && P0.c_herrajes, real.her, "Salidas del almacén asignadas al proyecto."),
+          fila("Mano de obra", P0 && P0.c_mano_obra, real.mo, "Horas registradas × tarifa."),
+          fila("Otros costos", P0 && P0.c_otros, real.otros, "Gastos registrados del proyecto.")]) +
+        (P0 ? `<p style="margin-top:8px"><b>Costo directo presupuestado:</b> ${cop(P0.c_directo)} · <b>Real registrado:</b> ${cop(real.mat + real.her + real.mo + real.otros)}</p>` : "") +
+        `<p class="nota">El consumo general del taller no se reparte entre proyectos.</p>
+        <div class="card" style="margin:12px 0;padding:12px"><h3 style="margin:0 0 8px">Registrar horas de mano de obra</h3>
+          <div style="display:grid;grid-template-columns:140px 1fr 130px 110px 130px auto;gap:8px;align-items:end">
+            <label>Fecha <input id="ho-fecha" type="date" value="${hoyS}"></label>
+            <label>Persona <input id="ho-persona" placeholder="Nombre"></label>
+            <label>Etapa <select id="ho-etapa"><option value="taller">Taller</option><option value="instalacion">Instalación</option><option value="diseno">Diseño</option></select></label>
+            <label>Horas <input id="ho-horas" type="number" min="0" step="any"></label>
+            <label>Tarifa por hora <input id="ho-tarifa" type="number" min="0" step="any"></label>
+            <button type="button" class="btn primary" data-act="hora-guardar">Guardar</button></div>
+          ${tabla(["Fecha", "Persona", "Etapa", "Horas", "Tarifa", "Costo", ""], horas.map(h => `<tr><td>${H(h.fecha)}</td><td>${H(h.persona)}</td><td>${H(h.etapa)}</td><td class="n">${f2(h.horas)}</td><td class="n">${cop(h.tarifa)}</td><td class="n">${cop(Number(h.horas) * Number(h.tarifa))}</td><td><button class="btn sm" data-act="hora-borrar" data-id="${h.id}">Borrar</button></td></tr>`))}
+        </div>
+        <div class="card" style="margin:12px 0;padding:12px"><h3 style="margin:0 0 8px">Registrar otro gasto del proyecto</h3>
+          <div style="display:grid;grid-template-columns:140px 1fr 150px 130px auto;gap:8px;align-items:end">
+            <label>Fecha <input id="go-fecha" type="date" value="${hoyS}"></label>
+            <label>Concepto <input id="go-concepto" placeholder="Ej.: flete a obra"></label>
+            <label>Categoría <select id="go-cat"><option value="transporte">Transporte</option><option value="servicios">Servicios</option><option value="subcontrato">Subcontrato</option><option value="otro">Otro</option></select></label>
+            <label>Monto <input id="go-monto" type="number" min="0" step="any"></label>
+            <button type="button" class="btn primary" data-act="gasto-guardar">Guardar</button></div>
+          ${tabla(["Fecha", "Concepto", "Categoría", "Monto", ""], gastos.map(g => `<tr><td>${H(g.fecha)}</td><td>${H(g.concepto)}</td><td>${H(g.categoria)}</td><td class="n">${cop(g.monto)}</td><td><button class="btn sm" data-act="gasto-borrar" data-id="${g.id}">Borrar</button></td></tr>`))}
+        </div>`;
+    }
+    pinta(cabeza() + `<div style="margin:10px 0"><label>Proyecto <select id="al-proy-c">${proyOpts}</select></label></div>` + body);
+    const s2 = document.getElementById("al-proy-c"); if (s2) s2.value = sel;
+  }
+    function cop(v) { return v == null ? "—" : Number(v).toLocaleString("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }); }
+
   // ---------- control ----------
-  const VISTA = { exist: vistaExist, mov: vistaMov, oc: vistaOC, sol: vistaSol };
+  const VISTA = { exist: vistaExist, mov: vistaMov, oc: vistaOC, sol: vistaSol, costos: vistaCostos };
   async function ver() {
     try { await VISTA[S.vista](); } catch (e) { fallo(e); }
   }
@@ -13042,6 +13129,8 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     cuerpo.addEventListener("change", async e => {
       const t = e.target;
       if (t.id === "al-filtro") { S.filtro = t.value; return ver(); }
+      if (t.id === "al-proy-c") { S.proyCostos = t.value; return ver(); }
+      if (t.id === "al-mtipo") { document.getElementById("al-mextra").innerHTML = extraMov(t.value); return; }
       if (t.dataset.min) {
         const [tipo, id] = [t.dataset.min.split(":")[0], t.dataset.min.split(":").slice(1).join(":")];
         const v = Number(t.value);
@@ -13071,11 +13160,46 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
         if (a === "sol-entregar") { S.entSol = id; return ver(); }
         if (a === "sol-entregar-cerrar") { S.entSol = null; return ver(); }
         if (a === "sol-entregar-ok") return entregarSol(id);
+        if (a === "hora-guardar" || a === "gasto-guardar") {
+          const proy = S.proyCostos;
+          if (!proy) return alert("Elige un proyecto.");
+          if (a === "hora-guardar") {
+            const persona = document.getElementById("ho-persona").value.trim(), horas = Number(document.getElementById("ho-horas").value) || 0, tarifa = Number(document.getElementById("ho-tarifa").value) || 0;
+            if (!persona) return alert("Escribe la persona que trabajó.");
+            if (!(horas > 0)) return alert("Escribe las horas trabajadas.");
+            const { error } = await db.from("proyecto_horas").insert({ proyecto_id: proy, fecha: document.getElementById("ho-fecha").value, persona, etapa: document.getElementById("ho-etapa").value, horas, tarifa });
+            if (error) throw error;
+          } else {
+            const concepto = document.getElementById("go-concepto").value.trim(), monto = Number(document.getElementById("go-monto").value) || 0;
+            if (!concepto) return alert("Escribe el concepto del gasto.");
+            if (!(monto > 0)) return alert("Escribe el monto del gasto.");
+            const { error } = await db.from("proyecto_gastos").insert({ proyecto_id: proy, fecha: document.getElementById("go-fecha").value, concepto, categoria: document.getElementById("go-cat").value, monto });
+            if (error) throw error;
+          }
+          return ver();
+        }
+        if (a === "hora-borrar" || a === "gasto-borrar") {
+          if (!confirm("¿Borrar este registro?")) return;
+          const { error } = await db.from(a === "hora-borrar" ? "proyecto_horas" : "proyecto_gastos").delete().eq("id", id);
+          if (error) throw error;
+          return ver();
+        }
         if (a === "ln-add") { const c = document.getElementById(b.dataset.cont); c.insertAdjacentHTML("beforeend", lineaHtml(!!b.dataset.precio)); return; }
         if (a === "ln-del") { b.closest(".ln").remove(); return; }
       } catch (er) { alert("Error: " + (er && er.message ? er.message : er)); }
     });
   }
+  document.addEventListener("click", async e => {   // desde la escena: guarda el costo directo como presupuesto del proyecto
+    const b = e.target.closest("[data-costo-guardar]"); if (!b) return;
+    const u = window.ULT_PRES;
+    if (!u || !u.proy || !u.proy.id) return alert("La escena debe pertenecer a un proyecto para guardar su presupuesto.");
+    const L = u.R.lineas, T = u.R.tot, sum = f => L.reduce((a, l) => a + f(l) * l.q, 0);
+    const fila = { proyecto_id: u.proy.id, c_materiales: sum(l => l.matU + l.cantoU), c_herrajes: sum(l => l.herrU), c_mano_obra: sum(l => l.moU), c_otros: sum(l => l.otrosU),
+      c_directo: T.directo, c_precio: T.subtotal, detalle: L.map(l => ({ modulo: l.nombre, cantidad: l.q, materiales_u: l.matU, canto_u: l.cantoU, herrajes_u: l.herrU, mo_u: l.moU, otros_u: l.otrosU })) };
+    const { error } = await db.from("proyecto_presupuestos").insert(fila);
+    if (error) return alert("No se pudo guardar el presupuesto: " + error.message);
+    alert("Presupuesto guardado para el proyecto.");
+  });
   window.Almacen = { abrir, init };
   document.addEventListener("DOMContentLoaded", init);
   if (document.readyState !== "loading") init();
