@@ -1569,6 +1569,7 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
       <button data-tab="proyectos">Proyectos</button>
       <button data-tab="editor">Módulos base</button>
       <button data-tab="materiales">Materiales</button>
+      <button data-tab="almacen">Almacén</button>
       <button data-tab="despiece">Despiece rápido</button>
       <span id="usuario" style="font-size:12px;opacity:.75;padding:0 8px"></span><button id="equipo" class="hidden" type="button">Equipo</button><button id="clave" type="button">Contraseña</button><button id="salir">Salir</button>
     </nav>
@@ -1614,6 +1615,11 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
       <div class="card hidden" id="p-lista-wrap" style="overflow-x:auto"><table><thead><tr><th>N.º proyecto</th><th>Presupuesto</th><th>Proyecto</th><th>Cliente</th><th>Tipo</th><th>Dirección de entrega</th><th>Asesor comercial</th><th>Creado</th><th>Estado</th><th></th></tr></thead><tbody id="lista-proyectos"></tbody></table></div>
     </section>
 
+    <section id="tab-almacen" class="hidden">
+      <div class="card">
+        <div id="al-cuerpo"><p class="nota">Cargando almacén…</p></div>
+      </div>
+    </section>
     <section id="tab-materiales" class="hidden">
       <div id="mt-ov" class="mt-ov hidden">
       <div class="card mt-box">
@@ -3736,12 +3742,13 @@ async function mostrarApp() {
 document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("click", () => {
   if (document.body.classList.contains("scene-flow") && window.Editor && window.Editor.escenaActiva && window.Editor.escenaActiva()) return;
   document.querySelectorAll("nav [data-tab]").forEach(x => x.classList.toggle("on", x === b));
-  ["inicio","clientes","proyectos","materiales","editor","despiece"].forEach(t => $("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab));
+  ["inicio","clientes","proyectos","materiales","almacen","editor","despiece"].forEach(t => $("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab));
   document.querySelector("main").classList.toggle("ancho", ["materiales","despiece"].includes(b.dataset.tab));
   document.querySelector("main").classList.toggle("ancho2", b.dataset.tab === "editor");
   document.body.classList.toggle("ed-activo", b.dataset.tab === "editor");
   if (b.dataset.tab === "editor") { document.documentElement.style.setProperty("--hh", document.querySelector("header").offsetHeight + "px"); Editor.activar(); }
   if (b.dataset.tab === "materiales") cargarMateriales();
+  if (b.dataset.tab === "almacen" && window.Almacen) Almacen.abrir();
   if (b.dataset.tab === "inicio") pintarInicio();
   if (b.dataset.tab === "despiece" && window.DespieceTab) DespieceTab.abrir();
 }));
@@ -12772,6 +12779,308 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       initModulumMobileMenu();
     }
   })();
+</script>
+<script>
+(function () {
+  const TIPOS = { material: "Material", tablero: "Tablero", canto: "Canto", herraje: "Herraje", insumo: "Insumo" };
+  const EST_OC = { borrador: "Borrador", enviada: "Enviada", parcial: "Recibida parcial", recibida: "Recibida", cancelada: "Cancelada" };
+  const EST_SOL = { pendiente: "Pendiente", aprobada: "Aprobada", parcial: "Entrega parcial", entregada: "Entregada", rechazada: "Rechazada" };
+  const VISTAS = [["exist", "Existencias"], ["mov", "Movimientos"], ["oc", "Órdenes de compra"], ["sol", "Solicitudes"]];
+  const S = { vista: "exist", filtro: "todos", cat: [], mapa: new Map(), recOC: null, entSol: null, nuevaOC: false, nuevaSol: false };
+  const f2 = n => Number(n || 0).toLocaleString("es-CO", { maximumFractionDigits: 2 });
+  const H = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const K = (t, id) => t + ":" + id;
+  const unidad = it => it.tipo === "canto" ? "ml" : (it.tipo === "material" || it.tipo === "tablero") ? "lámina" : (it.unidad || "ud");
+  const etiq = it => `${TIPOS[it.tipo]} · ${it.codigo}${it.nombre ? " · " + it.nombre : ""}`;
+  const caja = () => document.getElementById("al-cuerpo");
+  const pinta = html => { caja().innerHTML = html; };
+  const fallo = e => pinta(`<p class="mal">Error: ${H(e && e.message ? e.message : e)}</p>`);
+  const sinErr = rs => { const bad = rs.find(r => r && r.error); if (bad) throw bad.error; return rs; };
+
+  async function cargarCatalogo() {
+    const [m, t, c, h, i] = sinErr(await Promise.all([
+      db.from("materiales").select("id,codigo,nombre"),
+      db.from("tableros").select("id,codigo,color"),
+      db.from("cantos").select("id,codigo,descripcion"),
+      db.from("herrajes").select("id,codigo,nombre,unidad"),
+      db.from("insumos").select("id,codigo,nombre,unidad")]));
+    S.cat = [
+      ...m.data.map(x => ({ tipo: "material", id: x.id, codigo: x.codigo, nombre: x.nombre })),
+      ...t.data.map(x => ({ tipo: "tablero", id: x.id, codigo: x.codigo, nombre: x.color || "" })),
+      ...c.data.map(x => ({ tipo: "canto", id: x.id, codigo: x.codigo, nombre: x.descripcion || "" })),
+      ...h.data.map(x => ({ tipo: "herraje", id: x.id, codigo: x.codigo, nombre: x.nombre, unidad: x.unidad })),
+      ...i.data.map(x => ({ tipo: "insumo", id: x.id, codigo: x.codigo, nombre: x.nombre, unidad: x.unidad }))];
+    S.mapa = new Map(S.cat.map(it => [K(it.tipo, it.id), it]));
+  }
+  const opciones = () => `<option value="">— elige —</option>` + S.cat.map(it => `<option value="${K(it.tipo, it.id)}">${H(etiq(it))}</option>`).join("");
+  async function existencias() {
+    const { data, error } = await db.from("almacen_existencias").select("item_tipo,item_id,existencia");
+    if (error) throw error;
+    return new Map(data.map(r => [K(r.item_tipo, r.item_id), Number(r.existencia)]));
+  }
+  async function registrar(m) {
+    const { error } = await db.from("almacen_movimientos").insert(m);
+    if (error) throw error;
+  }
+  const tabla = (cab, filas) => `<div style="overflow:auto"><table><thead><tr>${cab.map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>${filas.length ? filas.join("") : `<tr><td colspan="${cab.length}" class="nota">Sin registros.</td></tr>`}</tbody></table></div>`;
+  const cabeza = () => `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+    <h2 style="margin:0">Almacén</h2>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${VISTAS.map(([k, t]) => `<button type="button" class="btn sm${S.vista === k ? " primary" : ""}" data-al="${k}">${t}</button>`).join("")}</div></div>`;
+  const lineaHtml = conPrecio => `<div class="ln" style="display:grid;grid-template-columns:minmax(240px,2fr) 110px ${conPrecio ? "130px " : ""}auto;gap:6px;align-items:center;margin-bottom:6px">
+    <select class="ln-item">${opciones()}</select>
+    <input class="ln-cant" type="number" min="0" step="any" placeholder="Cantidad">
+    ${conPrecio ? '<input class="ln-precio" type="number" min="0" step="any" placeholder="Precio unit.">' : ""}
+    <button type="button" class="btn sm" data-act="ln-del">✕</button></div>`;
+  const leerLineas = (cont, conPrecio) => [...document.querySelectorAll(`#${cont} .ln`)].map(r => ({
+    k: r.querySelector(".ln-item").value, c: Number(r.querySelector(".ln-cant").value) || 0,
+    p: conPrecio ? Number(r.querySelector(".ln-precio").value) || 0 : 0 })).filter(x => x.k || x.c);
+
+  // ---------- Existencias ----------
+  async function vistaExist() {
+    const [EX, mn] = await Promise.all([existencias(), db.from("almacen_minimos").select("item_tipo,item_id,minimo")]);
+    if (mn.error) throw mn.error;
+    const MN = new Map(mn.data.map(r => [K(r.item_tipo, r.item_id), Number(r.minimo)]));
+    const filas = S.cat.map(it => { const k = K(it.tipo, it.id); return { it, k, ex: EX.get(k) || 0, min: MN.get(k) || 0 }; })
+      .filter(r => S.filtro === "todos" || (S.filtro === "con" && r.ex !== 0) || (S.filtro === "bajo" && r.min > 0 && r.ex < r.min));
+    pinta(cabeza() + `<div style="margin:10px 0"><label>Mostrar <select id="al-filtro">
+        <option value="todos">Todo el catálogo</option><option value="con">Con existencia</option><option value="bajo">Bajo el mínimo</option></select></label>
+        <span class="nota" style="margin-left:10px">El mínimo se guarda al cambiarlo.</span></div>` +
+      tabla(["Tipo", "Código", "Nombre", "Unidad", "Existencia", "Mínimo", "Estado"], filas.map(r => `<tr>
+        <td>${TIPOS[r.it.tipo]}</td><td><code>${H(r.it.codigo)}</code></td><td>${H(r.it.nombre)}</td><td>${unidad(r.it)}</td>
+        <td class="n">${f2(r.ex)}</td>
+        <td class="n"><input type="number" min="0" step="any" value="${r.min || ""}" data-min="${H(r.k)}" style="width:90px"></td>
+        <td>${r.min > 0 && r.ex < r.min ? '<span class="mal">Bajo mínimo</span>' : r.ex > 0 ? "OK" : "—"}</td></tr>`)));
+    document.getElementById("al-filtro").value = S.filtro;
+  }
+
+  // ---------- Movimientos ----------
+  async function vistaMov() {
+    const { data, error } = await db.from("almacen_movimientos").select("*").order("fecha", { ascending: false }).limit(200);
+    if (error) throw error;
+    pinta(cabeza() + `<div class="card" style="margin:12px 0;padding:12px">
+        <h3 style="margin:0 0 8px">Registrar movimiento</h3>
+        <div style="display:grid;grid-template-columns:150px minmax(240px,2fr) 130px 1fr auto;gap:8px;align-items:end">
+          <label>Tipo <select id="al-mtipo"><option value="entrada">Entrada</option><option value="salida">Salida</option><option value="ajuste">Ajuste (+/−)</option></select></label>
+          <label>Artículo <select id="al-mitem">${opciones()}</select></label>
+          <label>Cantidad <input id="al-mcant" type="number" step="any" placeholder="0"></label>
+          <label>Nota <input id="al-mnota" placeholder="Ej.: conteo físico de mayo"></label>
+          <button type="button" class="btn primary" data-act="mov-guardar">Registrar</button>
+        </div></div>` +
+      tabla(["Fecha", "Tipo", "Artículo", "Cantidad", "Origen", "Nota"], data.map(m => {
+        const it = S.mapa.get(K(m.item_tipo, m.item_id));
+        return `<tr><td>${new Date(m.fecha).toLocaleString("es-CO")}</td><td>${H(m.tipo)}</td><td>${it ? H(etiq(it)) : "(eliminado)"}</td>
+          <td class="n">${f2(m.cantidad)}${it ? " " + unidad(it) : ""}</td><td>${H(m.origen)}</td><td>${H(m.nota || "")}</td></tr>`; })));
+  }
+  async function guardarMov() {
+    const tipo = document.getElementById("al-mtipo").value, k = document.getElementById("al-mitem").value;
+    const c = Number(document.getElementById("al-mcant").value) || 0, nota = document.getElementById("al-mnota").value.trim() || null;
+    if (!k) return alert("Elige un artículo.");
+    if (c === 0) return alert("Escribe una cantidad distinta de cero.");
+    if (tipo !== "ajuste" && c < 0) return alert("Para entradas y salidas escribe la cantidad en positivo.");
+    const it = S.mapa.get(k), cant = tipo === "salida" ? -Math.abs(c) : tipo === "entrada" ? Math.abs(c) : c;
+    const ex = (await existencias()).get(k) || 0;
+    if (cant < 0 && ex + cant < 0 && !confirm(`Solo hay ${f2(ex)} ${unidad(it)} en existencia. ¿Registrar la salida igual?`)) return;
+    await registrar({ item_tipo: it.tipo, item_id: it.id, cantidad: cant, tipo, origen: "manual", nota });
+    vistaMov();
+  }
+
+  // ---------- Órdenes de compra ----------
+  async function vistaOC() {
+    const [o, l, p] = sinErr(await Promise.all([
+      db.from("ordenes_compra").select("*, proveedores(nombre)").order("numero", { ascending: false }),
+      db.from("orden_compra_lineas").select("*"),
+      db.from("proveedores").select("id,nombre").order("nombre")]));
+    S.provs = p.data; S.lineasOC = {};
+    l.data.forEach(x => (S.lineasOC[x.orden_id] = S.lineasOC[x.orden_id] || []).push(x));
+    let html = cabeza() + `<div style="margin:10px 0"><button type="button" class="btn primary" data-act="oc-nueva">${S.nuevaOC ? "Cerrar formulario" : "+ Nueva orden de compra"}</button></div>`;
+    if (S.nuevaOC) html += `<div class="card" style="margin-bottom:12px;padding:12px">
+        <h3 style="margin:0 0 8px">Nueva orden de compra</h3>
+        <div style="display:grid;grid-template-columns:minmax(220px,1fr) 150px 1fr;gap:8px;margin-bottom:8px">
+          <label>Proveedor <select id="oc-prov"><option value="">— elige —</option>${S.provs.map(x => `<option value="${H(x.id)}">${H(x.nombre)}</option>`).join("")}</select></label>
+          <label>Fecha <input id="oc-fecha" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
+          <label>Nota <input id="oc-nota" placeholder="Condiciones, entrega, etc."></label></div>
+        <div id="oc-lineas">${lineaHtml(true)}</div>
+        <div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="btn sm" data-act="ln-add" data-cont="oc-lineas" data-precio="1">+ Línea</button>
+          <button type="button" class="btn primary sm" data-act="oc-guardar">Guardar borrador</button></div></div>`;
+    if (S.recOC) {
+      const o1 = o.data.find(x => x.id === S.recOC), lin = S.lineasOC[S.recOC] || [];
+      if (o1) html += `<div class="card" style="margin-bottom:12px;padding:12px"><h3 style="margin:0 0 8px">Recibir OC ${o1.numero}</h3>` +
+        tabla(["Artículo", "Pedido", "Recibido", "Recibir ahora"], lin.map(L => { const it = S.mapa.get(K(L.item_tipo, L.item_id));
+          return `<tr><td>${it ? H(etiq(it)) : H(L.descripcion)}</td><td class="n">${f2(L.cantidad)}</td><td class="n">${f2(L.recibido)}</td>
+          <td><input type="number" min="0" step="any" data-rec="${L.id}" value="${Math.max(0, L.cantidad - L.recibido)}" style="width:110px"></td></tr>`; })) +
+        `<div style="margin-top:8px"><button type="button" class="btn primary sm" data-act="oc-recibir-ok" data-id="${S.recOC}">Registrar recepción</button> <button type="button" class="btn sm" data-act="oc-recibir-cerrar">Cerrar</button></div></div>`;
+    }
+    html += tabla(["Nº", "Fecha", "Proveedor", "Estado", "Total", "Acciones"], o.data.map(x => {
+      const lin = S.lineasOC[x.id] || [], total = lin.reduce((a, L) => a + L.cantidad * L.precio_unitario, 0);
+      const acc = [];
+      if (x.estado === "borrador") acc.push(`<button class="btn sm" data-act="oc-enviar" data-id="${x.id}">Marcar enviada</button>`);
+      if (x.estado === "enviada" || x.estado === "parcial") acc.push(`<button class="btn sm primary" data-act="oc-recibir" data-id="${x.id}">Recibir</button>`);
+      if (x.estado === "borrador" || x.estado === "enviada") acc.push(`<button class="btn sm" data-act="oc-cancelar" data-id="${x.id}">Cancelar</button>`);
+      return `<tr><td>${x.numero}</td><td>${H(x.fecha)}</td><td>${H(x.proveedores ? x.proveedores.nombre : "")}</td><td>${EST_OC[x.estado] || x.estado}</td>
+        <td class="n">${f2(total)}</td><td>${acc.join(" ")}</td></tr>`; }));
+    pinta(html);
+  }
+  async function guardarOC() {
+    const prov = document.getElementById("oc-prov").value;
+    if (!prov) return alert("Elige el proveedor.");
+    const L = leerLineas("oc-lineas", true);
+    if (!L.length || L.some(x => !x.k || !(x.c > 0))) return alert("Cada línea necesita artículo y cantidad mayor que cero.");
+    const { data, error } = await db.from("ordenes_compra").insert({ proveedor_id: prov, fecha: document.getElementById("oc-fecha").value, nota: document.getElementById("oc-nota").value.trim() || null, estado: "borrador" }).select("id").single();
+    if (error) throw error;
+    const { error: e2 } = await db.from("orden_compra_lineas").insert(L.map(x => { const it = S.mapa.get(x.k); return { orden_id: data.id, item_tipo: it.tipo, item_id: it.id, descripcion: etiq(it), cantidad: x.c, precio_unitario: x.p, recibido: 0 }; }));
+    if (e2) throw e2;
+    S.nuevaOC = false; vistaOC();
+  }
+  async function cambiarEstadoOC(id, estado) {
+    const { error } = await db.from("ordenes_compra").update({ estado }).eq("id", id);
+    if (error) throw error;
+    vistaOC();
+  }
+  async function recibirOC(oid) {
+    const lin = S.lineasOC[oid] || [], movs = [], nuevos = {};
+    for (const L of lin) {
+      const q = Number(document.querySelector(`[data-rec="${L.id}"]`).value) || 0;
+      if (q <= 0) continue;
+      if (L.recibido + q > L.cantidad && !confirm(`«${L.descripcion}» pidió ${f2(L.cantidad)} y ya llevas ${f2(L.recibido + q)}. ¿Recibir igual?`)) return;
+      movs.push({ item_tipo: L.item_tipo, item_id: L.item_id, cantidad: q, tipo: "entrada", origen: "oc", origen_id: oid, nota: null });
+      nuevos[L.id] = L.recibido + q;
+    }
+    if (!movs.length) return alert("No hay cantidades para recibir.");
+    for (const m of movs) await registrar(m);
+    for (const L of lin) if (nuevos[L.id] !== undefined) {
+      const { error } = await db.from("orden_compra_lineas").update({ recibido: nuevos[L.id] }).eq("id", L.id);
+      if (error) throw error;
+    }
+    const completa = lin.every(L => (nuevos[L.id] !== undefined ? nuevos[L.id] : L.recibido) >= L.cantidad);
+    const { error } = await db.from("ordenes_compra").update({ estado: completa ? "recibida" : "parcial" }).eq("id", oid);
+    if (error) throw error;
+    S.recOC = null; vistaOC();
+  }
+
+  // ---------- Solicitudes de material ----------
+  async function vistaSol() {
+    const [s, l, p] = sinErr(await Promise.all([
+      db.from("solicitudes_material").select("*, proyectos(nombre)").order("numero", { ascending: false }),
+      db.from("solicitud_lineas").select("*"),
+      db.from("proyectos").select("*")]));
+    S.proys = p.data; S.lineasSol = {};
+    l.data.forEach(x => (S.lineasSol[x.solicitud_id] = S.lineasSol[x.solicitud_id] || []).push(x));
+    let html = cabeza() + `<div style="margin:10px 0"><button type="button" class="btn primary" data-act="sol-nueva">${S.nuevaSol ? "Cerrar formulario" : "+ Nueva solicitud"}</button></div>`;
+    if (S.nuevaSol) html += `<div class="card" style="margin-bottom:12px;padding:12px">
+        <h3 style="margin:0 0 8px">Nueva solicitud de material</h3>
+        <div style="display:grid;grid-template-columns:minmax(220px,1fr) 1fr 1fr;gap:8px;margin-bottom:8px">
+          <label>Proyecto <select id="sol-proy"><option value="">— sin proyecto —</option>${S.proys.map(x => `<option value="${H(x.id)}">${H(x.nombre || x.codigo || x.id)}</option>`).join("")}</select></label>
+          <label>Solicitante <input id="sol-quien" placeholder="Nombre"></label>
+          <label>Nota <input id="sol-nota" placeholder="Para qué se necesita"></label></div>
+        <div id="sol-lineas">${lineaHtml(false)}</div>
+        <div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="btn sm" data-act="ln-add" data-cont="sol-lineas">+ Línea</button>
+          <button type="button" class="btn primary sm" data-act="sol-guardar">Crear solicitud</button></div></div>`;
+    if (S.entSol) {
+      const s1 = s.data.find(x => x.id === S.entSol), lin = S.lineasSol[S.entSol] || [];
+      if (s1) html += `<div class="card" style="margin-bottom:12px;padding:12px"><h3 style="margin:0 0 8px">Entregar solicitud ${s1.numero}</h3>` +
+        tabla(["Artículo", "Pedido", "Entregado", "Entregar ahora"], lin.map(L => { const it = S.mapa.get(K(L.item_tipo, L.item_id));
+          return `<tr><td>${it ? H(etiq(it)) : H(L.descripcion)}</td><td class="n">${f2(L.cantidad)}</td><td class="n">${f2(L.entregado)}</td>
+          <td><input type="number" min="0" step="any" data-ent="${L.id}" value="${Math.max(0, L.cantidad - L.entregado)}" style="width:110px"></td></tr>`; })) +
+        `<div style="margin-top:8px"><button type="button" class="btn primary sm" data-act="sol-entregar-ok" data-id="${S.entSol}">Registrar salida</button> <button type="button" class="btn sm" data-act="sol-entregar-cerrar">Cerrar</button></div></div>`;
+    }
+    html += tabla(["Nº", "Fecha", "Proyecto", "Solicitante", "Estado", "Acciones"], s.data.map(x => {
+      const acc = [];
+      if (x.estado === "pendiente") acc.push(`<button class="btn sm" data-act="sol-aprobar" data-id="${x.id}">Aprobar</button>`, `<button class="btn sm" data-act="sol-rechazar" data-id="${x.id}">Rechazar</button>`);
+      if (x.estado === "aprobada" || x.estado === "parcial") acc.push(`<button class="btn sm primary" data-act="sol-entregar" data-id="${x.id}">Entregar</button>`);
+      return `<tr><td>${x.numero}</td><td>${H(x.fecha)}</td><td>${H(x.proyectos ? (x.proyectos.nombre || "") : "")}</td><td>${H(x.solicitante || "")}</td>
+        <td>${EST_SOL[x.estado] || x.estado}</td><td>${acc.join(" ")}</td></tr>`; }));
+    pinta(html);
+  }
+  async function guardarSol() {
+    const L = leerLineas("sol-lineas", false);
+    if (!L.length || L.some(x => !x.k || !(x.c > 0))) return alert("Cada línea necesita artículo y cantidad mayor que cero.");
+    const { data, error } = await db.from("solicitudes_material").insert({ proyecto_id: document.getElementById("sol-proy").value || null, solicitante: document.getElementById("sol-quien").value.trim() || null, nota: document.getElementById("sol-nota").value.trim() || null, estado: "pendiente" }).select("id").single();
+    if (error) throw error;
+    const { error: e2 } = await db.from("solicitud_lineas").insert(L.map(x => { const it = S.mapa.get(x.k); return { solicitud_id: data.id, item_tipo: it.tipo, item_id: it.id, descripcion: etiq(it), cantidad: x.c, entregado: 0 }; }));
+    if (e2) throw e2;
+    S.nuevaSol = false; vistaSol();
+  }
+  async function cambiarEstadoSol(id, estado) {
+    const { error } = await db.from("solicitudes_material").update({ estado }).eq("id", id);
+    if (error) throw error;
+    vistaSol();
+  }
+  async function entregarSol(sid) {
+    const lin = S.lineasSol[sid] || [], EX = await existencias(), movs = [], nuevos = {};
+    for (const L of lin) {
+      const q = Number(document.querySelector(`[data-ent="${L.id}"]`).value) || 0;
+      if (q <= 0) continue;
+      if (L.entregado + q > L.cantidad && !confirm(`«${L.descripcion}» se pidió ${f2(L.cantidad)}. ¿Entregar de más igual?`)) return;
+      const ex = EX.get(K(L.item_tipo, L.item_id)) || 0;
+      if (ex - q < 0 && !confirm(`«${L.descripcion}»: solo hay ${f2(ex)} en existencia. ¿Entregar igual?`)) return;
+      movs.push({ item_tipo: L.item_tipo, item_id: L.item_id, cantidad: -q, tipo: "salida", origen: "solicitud", origen_id: sid, nota: null });
+      nuevos[L.id] = L.entregado + q;
+    }
+    if (!movs.length) return alert("No hay cantidades para entregar.");
+    for (const m of movs) await registrar(m);
+    for (const L of lin) if (nuevos[L.id] !== undefined) {
+      const { error } = await db.from("solicitud_lineas").update({ entregado: nuevos[L.id] }).eq("id", L.id);
+      if (error) throw error;
+    }
+    const completa = lin.every(L => (nuevos[L.id] !== undefined ? nuevos[L.id] : L.entregado) >= L.cantidad);
+    const { error } = await db.from("solicitudes_material").update({ estado: completa ? "entregada" : "parcial" }).eq("id", sid);
+    if (error) throw error;
+    S.entSol = null; vistaSol();
+  }
+
+  // ---------- control ----------
+  const VISTA = { exist: vistaExist, mov: vistaMov, oc: vistaOC, sol: vistaSol };
+  async function ver() {
+    try { await VISTA[S.vista](); } catch (e) { fallo(e); }
+  }
+  async function abrir() {
+    try { await cargarCatalogo(); } catch (e) { return fallo(e); }
+    ver();
+  }
+  function init() {
+    const cuerpo = caja();
+    cuerpo.addEventListener("change", async e => {
+      const t = e.target;
+      if (t.id === "al-filtro") { S.filtro = t.value; return ver(); }
+      if (t.dataset.min) {
+        const [tipo, id] = [t.dataset.min.split(":")[0], t.dataset.min.split(":").slice(1).join(":")];
+        const v = Number(t.value);
+        if (t.value === "") await db.from("almacen_minimos").delete().eq("item_tipo", tipo).eq("item_id", id);
+        else if (v >= 0) await db.from("almacen_minimos").upsert({ item_tipo: tipo, item_id: id, minimo: v }, { onConflict: "item_tipo,item_id" });
+        return;
+      }
+    });
+    cuerpo.addEventListener("click", async e => {
+      const b = e.target.closest("[data-act],[data-al]");
+      if (!b) return;
+      try {
+        if (b.dataset.al) { S.vista = b.dataset.al; S.recOC = S.entSol = null; S.nuevaOC = S.nuevaSol = false; return abrir(); }
+        const a = b.dataset.act, id = b.dataset.id;
+        if (a === "mov-guardar") return guardarMov();
+        if (a === "oc-nueva") { S.nuevaOC = !S.nuevaOC; return ver(); }
+        if (a === "oc-guardar") return guardarOC();
+        if (a === "oc-enviar") return cambiarEstadoOC(id, "enviada");
+        if (a === "oc-cancelar") { if (!confirm("¿Cancelar esta orden de compra?")) return; return cambiarEstadoOC(id, "cancelada"); }
+        if (a === "oc-recibir") { S.recOC = id; return ver(); }
+        if (a === "oc-recibir-cerrar") { S.recOC = null; return ver(); }
+        if (a === "oc-recibir-ok") return recibirOC(id);
+        if (a === "sol-nueva") { S.nuevaSol = !S.nuevaSol; return ver(); }
+        if (a === "sol-guardar") return guardarSol();
+        if (a === "sol-aprobar") return cambiarEstadoSol(id, "aprobada");
+        if (a === "sol-rechazar") { if (!confirm("¿Rechazar esta solicitud?")) return; return cambiarEstadoSol(id, "rechazada"); }
+        if (a === "sol-entregar") { S.entSol = id; return ver(); }
+        if (a === "sol-entregar-cerrar") { S.entSol = null; return ver(); }
+        if (a === "sol-entregar-ok") return entregarSol(id);
+        if (a === "ln-add") { const c = document.getElementById(b.dataset.cont); c.insertAdjacentHTML("beforeend", lineaHtml(!!b.dataset.precio)); return; }
+        if (a === "ln-del") { b.closest(".ln").remove(); return; }
+      } catch (er) { alert("Error: " + (er && er.message ? er.message : er)); }
+    });
+  }
+  window.Almacen = { abrir, init };
+  document.addEventListener("DOMContentLoaded", init);
+  if (document.readyState !== "loading") init();
+})();
+
 </script>
 </body>
 </html>
