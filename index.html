@@ -1973,11 +1973,11 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
               <div class="grid" style="grid-template-columns:repeat(2,1fr);gap:6px 10px">
                 <label style="grid-column:1/3">Archivo <input type="file" id="h3-file" accept=".step,.stp,.dxf,.obj,.stl,.dwg"></label>
                 <label style="grid-column:1/3">Nombre <input id="h3-nombre" placeholder="Ej.: Bisagra Blum Clip Top 110°"></label>
-                <label>Tipo <select id="h3-tipo"><option value="bisagra">Bisagra</option><option value="plato">Plato de bisagra</option><option value="corredera">Corredera</option><option value="tornillo">Tornillo</option><option value="tarugo">Tarugo</option><option value="otro">Otro herraje (solo biblioteca)</option></select></label>
+                <label>Tipo <select id="h3-tipo"><option value="bisagra">Bisagra</option><option value="plato">Plato de bisagra</option><option value="corredera">Corredera</option><option value="tornillo">Tornillo</option><option value="tarugo">Tarugo</option><option value="otro">Otro herraje (solo biblioteca)</option><optgroup label="Insumos"><option value="ins:Tornillos">Insumo · Tornillos</option><option value="ins:Escuadras">Insumo · Escuadras</option><option value="ins:Tarugos">Insumo · Tarugos</option><option value="ins:Minifix">Insumo · Minifix</option><option value="ins:Pernos minifix">Insumo · Pernos minifix</option><option value="ins:Tapatornillos">Insumo · Tapatornillos</option></optgroup></select></label>
                 <label>Código del herraje (opcional) <input id="h3-cod" placeholder="el del listado de herrajes"></label>
                 <label>Ø del anclaje (mm, tornillo/tarugo) <input type="number" step="0.1" id="h3-d" placeholder="vacío = sirve para cualquier Ø"></label><label>Largo del anclaje (mm, opcional) <input type="number" step="0.5" id="h3-l" placeholder="vacío = cualquier largo"></label>
                 <label>Unidades del archivo <select id="h3-unidad"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="pulg">pulgadas</option></select></label>
-                <label>Origen <select id="h3-origen"><option value="archivo">El del archivo</option><option value="centro">Centro del modelo</option></select></label>
+                <label>Origen <select id="h3-origen"><option value="archivo">El del archivo</option><option value="centro">Centro del modelo</option><option value="base">Base sobre la cara (Z mínima = 0)</option></select></label>
                 <label>Giro X <select id="h3-rx"></select></label><label>Giro Y <select id="h3-ry"></select></label>
                 <label>Giro Z <select id="h3-rz"></select></label><span></span>
                 <label>Mover X (mm) <input type="number" step="0.5" id="h3-dx" value="0"></label><label>Mover Y (mm) <input type="number" step="0.5" id="h3-dy" value="0"></label>
@@ -3039,6 +3039,16 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
           if (conTar) {
             taladro(F, "tarugo", rg.tarD, profF, w, dF, "con " + (E.n.nombre || "pieza"));
             taladro(E, "tarugo", rg.tarD, profE, w, dE, "con " + (F.n.nombre || "pieza"));
+            {   // un solo tarugo completo por unión: va en la pieza F, de su fondo en F al fondo en E; se quita el cilindro partido de E
+              const ultTar = arr => { for (let i = (arr || []).length - 1; i >= 0; i--) if (arr[i].t === "cyl" && arr[i].k === "tarugo") return i; return -1; };
+              const iF = ultTar(out.marks[F.id]), iE = ultTar(out.marks[E.id]);
+              if (iF >= 0 && iE >= 0) {
+                const Lt = profF + profE, mF0 = out.marks[F.id][iF], sh = [0, 0, 0]; sh[a] = dirE * profE / 2;   // el centro de F ya está a profF/2 dentro de F: se desplaza profE/2 hacia E
+                const shL = mulV(F.Rt, sh), cT = mF0.c.map((v, i) => rd(v + shL[i]));
+                out.marks[F.id][iF] = Object.assign({}, mF0, { c: cT, len: rd(Lt), r: rg.tarD / 2 - 0.4 });
+                out.marks[E.id].splice(iE, 1);
+              }
+            }
             out.resumen.tarugos++;
           }
           if (conTor) {
@@ -3126,6 +3136,21 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
       const ee = Number(n.ee) > 0 ? Number(n.ee) : 128, xc = (F.min[0] + F.max[0]) / 2, yc = (F.min[1] + F.max[1]) / 2;
       if (ee + 30 > F.max[0] - F.min[0]) { out.avisos.push(`«${n.nombre}»: el frente es muy angosto para un tirador de entre-ejes ${ee} mm.`); return; }
       [-1, 1].forEach(m => taladro(F, "tornillo", 5, F.esp, [xc + m * ee / 2, yc, F.max[2]], [0, 0, -1], "tirador, entre-ejes " + ee + " mm"));
+    });
+    // ---------- 3.4b) INSUMOS: punto de instalación sobre la cara elegida de la pieza padre (cantidad repartida a lo ancho de la cara) ----------
+    M.recorrer(mod.raiz, (n, padre) => {
+      if (n.tipo !== "herraje" || n.grupo !== "INSUMOS" || !padre || !n.categoria) return;
+      const r = ev[n.id]; if (!r || !r.ok || !(r.cant > 0)) return;
+      const p = P.find(q => q.n === padre); if (!p) return;
+      const m = /^([+-])([xyz])$/.exec(n.cara || "+z") || ["", "+", "z"];
+      const a = { x: 0, y: 1, z: 2 }[m[2]], sg = m[1] === "-" ? -1 : 1, b = (a + 1) % 3;
+      const N = Math.min(8, Math.max(1, Math.round(r.cant)));
+      for (let i = 0; i < N; i++) {
+        const oW = p.c.slice(); oW[a] = p.c[a] + sg * (p.max[a] - p.c[a]);
+        oW[b] = p.min[b] + (p.max[b] - p.min[b]) * (i + 1) / (N + 1);
+        const zW = [0, 0, 0], xW = [0, 0, 0]; zW[a] = sg; xW[b] = 1;
+        ancla(p, "ins:" + n.categoria, oW, zW, xW, { cod: n.codigo || "" });
+      }
     });
     // ---------- 3.5) PATAS NIVELADORAS: debajo de la base (o pieza horizontal inferior elevada) hasta el piso del hueco ----------
     M.recorrer(mod.raiz, (n, padre) => {
@@ -3279,6 +3304,9 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
     tarugo: { t: "Tarugo", x: "cualquiera", o: "punto donde entra el tarugo (queda hacia −Z, dentro de la pieza)" },
     otro: { t: "Otro herraje", x: "cualquiera", o: "punto de instalación sobre la cara de la pieza (se guarda en la biblioteca; no se coloca solo en la escena)" }
   };
+  // insumos (tornillería, escuadras, tarugos, minifix…): cada tipo de insumo tiene su propia biblioteca de modelos
+  const INS_USOS = ["Tornillos", "Escuadras", "Tarugos", "Minifix", "Pernos minifix", "Tapatornillos"];
+  INS_USOS.forEach(u => { TIPOS["ins:" + u] = { t: "Insumo · " + u, x: "cualquiera", o: "punto de aplicación del insumo sobre la cara de la pieza (cabeza o centro del insumo)", ins: true }; });
   const MAXTRI = 250000;
 
   // ---------------- lectores: devuelven un Float32Array de triángulos (x,y,z × 3 por triángulo) ----------------
@@ -3395,6 +3423,7 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
   function hornear(pos, o, ref) {   // ref: geometría que fija el centro (las partes comparten el centro del cuerpo principal)
     const u = UNIDADES[o.unidad] || 1, R = rotM(o.rot[0], o.rot[1], o.rot[2]), out = new Float32Array(pos.length);
     let c = [0, 0, 0]; if (o.origen === "centro") { const b = caja(ref || pos); c = b.mn.map((v, k) => (v + b.mx[k]) / 2); }
+    else if (o.origen === "base") { const b = caja(ref || pos); c = [(b.mn[0] + b.mx[0]) / 2, (b.mn[1] + b.mx[1]) / 2, b.mn[2]]; }
     for (let i = 0; i < pos.length; i += 3) {
       const v = [(pos[i] - c[0]) * u, (pos[i + 1] - c[1]) * u, (pos[i + 2] - c[2]) * u];
       for (let k = 0; k < 3; k++) out[i + k] = R[k][0] * v[0] + R[k][1] * v[1] + R[k][2] * v[2] + o.off[k];
@@ -7147,9 +7176,10 @@ const Editor = (function () {
         <div class="ed-g3"><div><label>Nombre</label><input data-t="nombre" value="${esc(n.nombre)}"></div>
         <div><label>Listado</label><select data-t="hcat"><optgroup label="HERRAJES">${optCat("HERRAJES")}</optgroup><optgroup label="INSUMOS">${optCat("INSUMOS")}</optgroup></select></div>
         <div><label>Artículo</label><select data-t="hitem"><option value="">(genérico, sin catálogo)</option>${hayActual ? `<option value="${esc(n.item.codigo)}" selected>${esc(n.item.nombre)}</option>` : ""}${lista.map(x => `<option value="${esc(x.codigo)}" ${n.item && n.item.codigo === x.codigo ? "selected" : ""}>${esc(x.codigo)} · ${esc(x.nombre)}</option>`).join("")}</select></div></div></fieldset>
+        ${n.grupo === "INSUMOS" ? `<fieldset class="ed-fs"><legend>Montaje 3D</legend><div class="ed-g3"><div><label>Cara de la pieza donde va</label><select data-t="icara">${["+x","-x","+y","-y","+z","-z"].map(c => `<option value="${c}" ${(n.cara || "+z") === c ? "selected" : ""}>${c.toUpperCase()}</option>`).join("")}</select></div></div><p class="nota">Se dibuja en el 3D si la biblioteca tiene un modelo para el tipo «${esc(n.categoria)}» (Herrajes → Modelos 3D). Cantidad mayor que 1 se reparte a lo ancho de la cara.</p></fieldset>` : ""}
         <fieldset class="ed-fs"><legend>Cantidad</legend>` + campoHtml(n, "cant", "Cantidad") + (n.categoria === "Tiradores" ? `<div class="ed-campo simple"><label>Entre-ejes del tirador (mm)</label><input type="number" data-t="hee" value="${Number(n.ee) || 128}"></div><p class="nota">Define los dos taladros pasantes en el frente (se ven en Mecanizados).</p>` : "") +
         `<p class="nota">Escribe un número o una fórmula con las variables del módulo y de sus piezas, por ejemplo <code>2*2</code> o <code>SI(HRPUE>900,3,2)</code> (bisagras según el alto de la puerta PUE).</p>
-        <p class="nota">Este elemento no se dibuja en el 3D: solo cuenta en el árbol y en <b>Listados</b>.</p></fieldset>`;
+        ${n.grupo === "INSUMOS" ? "" : "<p class=\"nota\">Este elemento no se dibuja en el 3D: solo cuenta en el árbol y en <b>Listados</b>.</p>"}</fieldset>`;
       return;
     }
     const fs = (t, c) => `<fieldset class="ed-fs"><legend>${t}</legend>${c}</fieldset>`;
@@ -8015,6 +8045,7 @@ const Editor = (function () {
         const x = (catHerr[n.grupo] || []).find(z => z.codigo === t.value);
         n.item = x ? { codigo: x.codigo, nombre: x.nombre, unidad: x.unidad, precio: x.precio } : null; if (x) n.nombre = x.nombre; todo(); return;
       }
+      else if (t.dataset.t === "icara") { n.cara = t.value; todo(); return; }
       else if (t.dataset.t === "hee") { n.ee = Number(t.value) > 0 ? Number(t.value) : 128; todo(); return; }
       else if (t.dataset.t === "nombre") { n.nombre = t.value; pintarArbol(); pintarTabla(); pintarListado(); }
       else if (t.dataset.t === "codigo") {
@@ -11529,8 +11560,10 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   function geomCortes(it) {
     const D = [it.l, it.h, it.p], clave = JSON.stringify([D, it.veta || "", it.cortes.map(c => [c.t, c.sg, c.ua, c.vb, c.forma, c.x, c.y, c.l, c.a, c.prof, c.pasante, c.pts])]);
     if (GEO_CORTES.has(clave)) return GEO_CORTES.get(clave);
-    const hs = huellasCortes(it), P = [], tri = (a, b, c) => P.push(...a, ...b, ...c), EPS = 0.01;
+    const hs = huellasCortes(it), B = Array.from({ length: 6 }, () => []), EPS = 0.01, fIdx = (a, sg) => a * 2 + (sg < 0 ? 1 : 0);
+    let bk = B[0]; const tri = (a, b, c) => bk.push(...a, ...b, ...c);
     for (let a = 0; a < 3; a++) [1, -1].forEach(sg => {
+      bk = B[fIdx(a, sg)];
       const f = polisCara(hs, D, a, sg), T = recortar(f.W, f.H, f.polys);
       for (let i = 0; i < T.length; i += 6) {
         const m = (x, y) => { const o = [0, 0, 0]; o[a] = sg * D[a] / 2; o[f.p] = x; o[f.q] = y; return o; };
@@ -11538,6 +11571,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       }
     });
     hs.forEach(h => {
+      bk = B[fIdx(h.c.t, h.c.sg)];   // paredes y fondo de un corte: material de su cara de entrada
       const c = h.c, pt = (v, z) => { const o = [0, 0, 0]; o[c.ua] = v[0]; o[c.vb] = v[1]; o[c.t] = z; return o; };
       const enBorde = (u, v) => [0, 1].some(k => [-1, 1].some(s => Math.abs(u[k] - s * h.H[k]) < EPS && Math.abs(v[k] - s * h.H[k]) < EPS));
       const pg = h.pg;
@@ -11548,7 +11582,9 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
         for (let i = 0; i < n; i += 3) tri(v(i), v(i + 1), v(i + 2));
       }
     });
-    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals();
+    const P = [], grupos = [];
+    B.forEach((arr, f) => { if (arr.length) { grupos.push({ start: P.length / 3, count: arr.length / 3, materialIndex: f }); P.push(...arr); } });
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); grupos.forEach(q => g.addGroup(q.start, q.count, q.materialIndex));
     const nr = g.attributes.normal.array, uv = new Float32Array(P.length / 3 * 2), k = 1 / 600, eje = ["x", "y", "z"];
     for (let i = 0; i < P.length / 3; i++) {   // textura plana, con la veta de la pieza
       const ax = [Math.abs(nr[i * 3]), Math.abs(nr[i * 3 + 1]), Math.abs(nr[i * 3 + 2])], d = ax.indexOf(Math.max(...ax)), pr = d === 2 ? [0, 1] : d === 1 ? [0, 2] : [2, 1];
@@ -11649,7 +11685,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
       else if (it.cortes && it.cortes.length) { try { g = geomCortes(it); cortada = true; it.alertas = alertasCortes(it); if (it.alertas.length) ALERTAS_CORTE.set(it.id, it.alertas); else ALERTAS_CORTE.delete(it.id); } catch (e) { g = null; console.warn("MODULUM: no se pudo dibujar el vaciado real", e); } }
       if (!g) g = new THREE.BoxGeometry(it.l, it.h, it.p);
       const tx = textura(it.tex), sel = instSel || it.id === esc.sel;
-      const nuc = !cortada && it.sus ? nucleoTex(it.sus) : null;   // tablero: las caras de canto sin tapacanto muestran el núcleo del sustrato
+      const nuc = !(it.perfil) && it.sus ? nucleoTex(it.sus) : null;   // tablero: las caras de canto sin tapacanto muestran el núcleo del sustrato
       if ((tx || nuc) && !cortada) escalarUV(g, it.l, it.h, it.p, null, it.veta);
       const mkM = (map, color) => { const q = new THREE.MeshStandardMaterial({ color, map, roughness: 0.75, metalness: 0,
           emissive: sel ? 0xe08a00 : 0x000000, emissiveIntensity: sel ? 0.35 : 0 });
@@ -11662,7 +11698,8 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
         const nucF = [0, 1, 2, 3, 4, 5].filter(f => Math.floor(f / 2) !== eEsp && !cs.includes(nomC[f]));
         mat = [0, 1, 2, 3, 4, 5].map(f => nucF.includes(f) ? mkM(nuc, 0xffffff) : mkM(tx, tx ? 0xffffff : it.color));
         const uvA = g.attributes.uv;   // la cara de canto es delgada: el núcleo se repite cada 150 mm para que se note
-        if (uvA) nucF.forEach(f => { for (let v = 0; v < 4; v++) { const i = f * 4 + v; uvA.setXY(i, uvA.getX(i) * 4, uvA.getY(i) * 4); } uvA.needsUpdate = true; });
+        if (uvA && cortada) g.groups.forEach(gr => { if (nucF.includes(gr.materialIndex)) for (let i = gr.start; i < gr.start + gr.count; i++) uvA.setXY(i, uvA.getX(i) * 4, uvA.getY(i) * 4); uvA.needsUpdate = true; });
+        else if (uvA) nucF.forEach(f => { for (let v = 0; v < 4; v++) { const i = f * 4 + v; uvA.setXY(i, uvA.getX(i) * 4, uvA.getY(i) * 4); } uvA.needsUpdate = true; });
       } else mat = mkM(tx, tx ? 0xffffff : it.color);
       const m = new THREE.Mesh(g, mat);
       m.position.set(it.x + it.l / 2, it.y + it.h / 2, it.z + it.p / 2);
@@ -12209,10 +12246,16 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   redimensionar();
 
   msgEl.remove();
+  // un solo renderizador fuera de pantalla para todas las fotos y vistas previas: cada uno nuevo consumía un contexto WebGL y, al agotarlos, el editor se quedaba sin dibujar (fondo negro)
+  let RP = null;
+  function rendPrev(W, H) {
+    if (!RP || RP.getContext().isContextLost()) { RP = new THREE.WebGLRenderer({ canvas: document.createElement("canvas"), antialias: true, preserveDrawingBuffer: true }); }
+    RP.setPixelRatio(1); RP.setSize(W, H, false); RP.setClearColor(0xffffff, 1);
+    return RP;
+  }
   // foto del módulo: se dibuja fuera de pantalla con el mismo constructor 3D de la escena y se devuelve como imagen PNG
   function miniatura(esc) {
-    const W = 360, H = 260, cv = document.createElement("canvas");
-    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.setClearColor(0xffffff, 1);
+    const W = 360, H = 260, r = rendPrev(W, H), cv = r.domElement;
     const sc = new THREE.Scene(); sc.add(new THREE.AmbientLight(0xffffff, 1.25)); const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(700, 1000, 900); sc.add(dl);
     const g = new THREE.Group(); sc.add(g);
     const nPicks = picks.length, nHue = picksHueco.length; let c = null, url = null;
@@ -12231,8 +12274,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   }
   // vista isométrica por pasos (estilo instrucciones): cada paso muestra las piezas ya colocadas; las del paso en color y el resto en gris
   function isoPasos(esc, pasos, W, H, marcas) {
-    const cv = document.createElement("canvas");
-    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.setClearColor(0xffffff, 1);
+    const r = rendPrev(W, H), cv = r.domElement;
     const sc = new THREE.Scene(); sc.add(new THREE.AmbientLight(0xffffff, 1.15)); const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(700, 1000, 900); sc.add(dl);
     const g = new THREE.Group(); sc.add(g);
     const nPicks = picks.length, nHue = picksHueco.length, out = [];
@@ -12353,8 +12395,9 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
     r.dispose(); return out;
   }
   // vista previa del modelo de herraje en la ventana «Modelos 3D»: tablero de referencia de 18 mm + ejes X (rojo), Y (verde), Z (azul, sale de la pieza)
+  const PREV_CV = new WeakMap();
   function previaModelo(cv) {
-    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); r.setClearColor(0xffffff, 1); r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    let r = PREV_CV.get(cv); if (!r || r.getContext().isContextLost()) { r = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); PREV_CV.set(cv, r); } r.setClearColor(0xffffff, 1); r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, 1, 8000);
     sc.add(new THREE.AmbientLight(0xffffff, 1.3)); const dl = new THREE.DirectionalLight(0xffffff, 1.7); dl.position.set(200, 300, 400); sc.add(dl);
     const tab = new THREE.Mesh(new THREE.BoxGeometry(160, 160, 18), new THREE.MeshStandardMaterial({ color: 0xd8cdbd, transparent: true, opacity: 0.5, depthWrite: false })); tab.position.set(0, 0, -9); sc.add(tab);
