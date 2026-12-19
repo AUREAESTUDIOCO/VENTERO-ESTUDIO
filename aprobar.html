@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Aprobación de proyecto · AUREA ESTUDIO</title>
+<style>
+  :root { --negro:#111; --gris:#6b6b6b; --linea:#dcdcdc; --fondo:#fafafa; --acento:#7a1f1f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--negro); background:var(--fondo); }
+  header { padding:20px 24px; border-bottom:1px solid var(--linea); background:#fff; }
+  header b { letter-spacing:.12em; font-size:14px; }
+  main { max-width:720px; margin:0 auto; padding:24px; }
+  h1 { font-size:22px; margin:8px 0 6px; font-weight:600; }
+  p.sub { color:var(--gris); margin:0 0 20px; line-height:1.5; }
+  section { background:#fff; border:1px solid var(--linea); border-radius:10px; padding:20px; margin-bottom:16px; }
+  h2 { font-size:16px; margin:0 0 12px; font-weight:600; }
+  label { display:block; font-size:13px; color:var(--gris); margin:12px 0 4px; }
+  input[type=text], textarea { width:100%; padding:10px 12px; border:1px solid #bdbdbd; border-radius:8px; font-size:16px; font-family:inherit; }
+  input.codigo { font-size:28px; letter-spacing:.4em; text-align:center; max-width:260px; }
+  button { padding:11px 18px; border:0; border-radius:8px; background:var(--negro); color:#fff; font-size:15px; cursor:pointer; margin-top:12px; }
+  button.sec { background:#fff; color:var(--negro); border:1px solid #bdbdbd; }
+  button:disabled { opacity:.4; cursor:default; }
+  .msg { font-size:14px; margin-top:10px; line-height:1.5; }
+  .error { color:#a11; }
+  .ok { color:#166534; }
+  ul.archivos { list-style:none; padding:0; margin:0; }
+  ul.archivos li { padding:10px 0; border-bottom:1px solid #eee; display:flex; justify-content:space-between; gap:12px; align-items:center; }
+  ul.archivos li:last-child { border-bottom:0; }
+  ul.archivos a { color:var(--acento); text-decoration:none; font-weight:500; word-break:break-all; }
+  .nota { font-size:13px; color:var(--gris); margin-top:10px; line-height:1.5; }
+  canvas#firma { width:100%; height:180px; border:1px dashed #9a9a9a; border-radius:8px; background:#fff; touch-action:none; display:block; }
+  .fila { display:flex; align-items:center; gap:8px; margin-top:14px; font-size:14px; }
+  .oculto { display:none !important; }
+</style>
+</head>
+<body>
+<header><b>AUREA ESTUDIO</b></header>
+<main>
+
+  <!-- PASO 1: código -->
+  <section id="paso-codigo">
+    <h1>Revisa tu proyecto</h1>
+    <p class="sub">Escribe el código de 6 dígitos que te envió el estudio para abrir los documentos.</p>
+    <form id="form-acceso">
+      <label for="codigo">Código</label>
+      <input id="codigo" class="codigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required>
+      <br>
+      <button type="submit" id="btn-acceso">Abrir proyecto</button>
+    </form>
+    <div id="msg-acceso" class="msg"></div>
+  </section>
+
+  <!-- PASO 2: paquete -->
+  <div id="paso-paquete" class="oculto">
+    <section>
+      <h2>Documentos del proyecto</h2>
+      <ul id="lista-archivos" class="archivos"></ul>
+      <p class="nota">Los enlaces duran una hora. Si se vencen, vuelve a escribir tu código arriba.</p>
+    </section>
+
+    <section id="bloque-firma">
+      <h2>Aprobar y firmar</h2>
+      <p class="sub" style="margin-bottom:8px">Al firmar, apruebas el paquete completo. Después de firmar, el proyecto no se puede modificar.</p>
+      <label for="nombre">Nombre completo</label>
+      <input id="nombre" type="text" autocomplete="name" maxlength="120">
+      <label for="documento">Número de documento</label>
+      <input id="documento" type="text" maxlength="20">
+      <label>Firma</label>
+      <canvas id="firma"></canvas>
+      <div><button type="button" class="sec" id="btn-limpiar">Borrar firma</button></div>
+      <div class="fila">
+        <input id="acepta" type="checkbox">
+        <label for="acepta" style="margin:0;color:var(--negro)">Acepto los documentos de este paquete.</label>
+      </div>
+      <button type="button" id="btn-firmar">Aprobar y firmar</button>
+      <div id="msg-firma" class="msg"></div>
+    </section>
+
+    <section id="bloque-cambios">
+      <h2>¿Necesitas cambios?</h2>
+      <label for="comentario">Describe los cambios</label>
+      <textarea id="comentario" rows="4" maxlength="1000"></textarea>
+      <button type="button" class="sec" id="btn-cambios">Solicitar cambios</button>
+      <div id="msg-cambios" class="msg"></div>
+    </section>
+  </div>
+
+  <!-- PASO 3: resultado final -->
+  <section id="paso-final" class="oculto">
+    <h1 id="final-titulo"></h1>
+    <p class="sub" id="final-texto"></p>
+  </section>
+
+</main>
+
+<script>
+  // ---- Configuración ----
+  // Clave «anon» del proyecto Supabase (es pública; la misma que usa la app).
+  const API = "https://qvyqtnuwyptcmgfxmmhn.supabase.co/functions/v1/make-server-e26c21fb";
+  const ANON = "PEGAR_AQUI_LA_CLAVE_ANON";
+
+  // Token del enlace: viene en el fragmento (#t=...) y no se envía al servidor de la página.
+  const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+  let codigoActual = "";
+
+  const $ = (id) => document.getElementById(id);
+  const mostrar = (id, si) => $(id).classList.toggle("oculto", !si);
+
+  async function llamar(ruta, cuerpo) {
+    const r = await fetch(API + ruta, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: ANON, Authorization: "Bearer " + ANON },
+      body: JSON.stringify(cuerpo),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || "No se pudo completar la acción."), { status: r.status, data: j });
+    return j;
+  }
+
+  function cerrarConMensaje(titulo, texto) {
+    mostrar("paso-codigo", false);
+    mostrar("paso-paquete", false);
+    $("final-titulo").textContent = titulo;
+    $("final-texto").textContent = texto;
+    mostrar("paso-final", true);
+  }
+
+  // ---- Paso 1: abrir con código ----
+  if (!TOKEN) {
+    $("form-acceso").classList.add("oculto");
+    $("msg-acceso").innerHTML = "";
+    const p = document.createElement("p");
+    p.className = "msg error";
+    p.textContent = "Este enlace no es válido. Pide al estudio que te envíe uno nuevo.";
+    $("msg-acceso").appendChild(p);
+  }
+
+  $("form-acceso").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const codigo = $("codigo").value.trim();
+    const msg = $("msg-acceso");
+    msg.textContent = "";
+    $("btn-acceso").disabled = true;
+    try {
+      const j = await llamar("/aprobacion/acceso", { token: TOKEN, codigo });
+      codigoActual = codigo;
+      pintarArchivos(j.archivos || []);
+      mostrar("paso-codigo", false);
+      mostrar("paso-paquete", true);
+      prepararFirma();
+    } catch (err) {
+      const d = err.data || {};
+      if (err.status === 401) {
+        msg.className = "msg error";
+        msg.textContent = `Código incorrecto. Te quedan ${d.intentosRestantes ?? 0} intentos.`;
+      } else if (err.status === 410 || err.status === 423) {
+        cerrarConMensaje("Este enlace ya no está disponible", err.message);
+      } else {
+        msg.className = "msg error";
+        msg.textContent = err.message;
+      }
+    } finally {
+      $("btn-acceso").disabled = false;
+    }
+  });
+
+  function pintarArchivos(lista) {
+    const ul = $("lista-archivos");
+    ul.innerHTML = "";
+    for (const a of lista) {
+      const li = document.createElement("li");
+      const nombre = document.createElement("span");
+      nombre.textContent = a.nombre;
+      li.appendChild(nombre);
+      if (a.url) {
+        const link = document.createElement("a");
+        link.href = a.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = "Abrir";
+        li.appendChild(link);
+      }
+      ul.appendChild(li);
+    }
+  }
+
+  // ---- Firma dibujada ----
+  const canvas = $("firma");
+  const ctx = canvas.getContext("2d");
+  let dibujando = false, hayTrazo = false;
+
+  function prepararFirma() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = r.width * dpr;
+    canvas.height = r.height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#111";
+    limpiarFirma();
+  }
+  function limpiarFirma() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hayTrazo = false;
+  }
+  function punto(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  canvas.addEventListener("pointerdown", (e) => {
+    dibujando = true;
+    canvas.setPointerCapture(e.pointerId);
+    const p = punto(e);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!dibujando) return;
+    const p = punto(e);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    hayTrazo = true;
+  });
+  const terminar = () => { dibujando = false; };
+  canvas.addEventListener("pointerup", terminar);
+  canvas.addEventListener("pointercancel", terminar);
+  $("btn-limpiar").addEventListener("click", limpiarFirma);
+
+  // ---- Firmar y aprobar ----
+  $("btn-firmar").addEventListener("click", async () => {
+    const msg = $("msg-firma");
+    msg.className = "msg";
+    const nombre = $("nombre").value.trim();
+    const documento = $("documento").value.trim();
+    if (nombre.length < 3) return (msg.className = "msg error", msg.textContent = "Escribe tu nombre completo.");
+    if (!/^[A-Za-z0-9.\- ]{5,20}$/.test(documento)) return (msg.className = "msg error", msg.textContent = "Escribe tu número de documento.");
+    if (!hayTrazo) return (msg.className = "msg error", msg.textContent = "Dibuja tu firma en el recuadro.");
+    if (!$("acepta").checked) return (msg.className = "msg error", msg.textContent = "Marca la casilla de aceptación.");
+
+    $("btn-firmar").disabled = true;
+    try {
+      await llamar("/aprobacion/firmar", {
+        token: TOKEN, codigo: codigoActual, nombre, documento,
+        firma: canvas.toDataURL("image/png"), acepta: true,
+      });
+      cerrarConMensaje("Proyecto aprobado", "Gracias. Tu firma quedó registrada y el estudio continúa con la siguiente fase.");
+    } catch (err) {
+      msg.className = "msg error";
+      msg.textContent = err.message;
+      $("btn-firmar").disabled = false;
+    }
+  });
+
+  // ---- Pedir cambios ----
+  $("btn-cambios").addEventListener("click", async () => {
+    const msg = $("msg-cambios");
+    msg.className = "msg";
+    const comentario = $("comentario").value.trim();
+    if (comentario.length < 3) return (msg.className = "msg error", msg.textContent = "Describe los cambios que necesitas.");
+    $("btn-cambios").disabled = true;
+    try {
+      await llamar("/aprobacion/cambios", { token: TOKEN, codigo: codigoActual, comentario });
+      cerrarConMensaje("Solicitud enviada", "El estudio recibió tus cambios y preparará una nueva versión para aprobar.");
+    } catch (err) {
+      msg.className = "msg error";
+      msg.textContent = err.message;
+      $("btn-cambios").disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
