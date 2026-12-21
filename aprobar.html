@@ -1477,7 +1477,10 @@
       if (err.status === 401) {
         msg.className = "msg error";
         msg.textContent = `Código incorrecto. Te quedan ${d.intentosRestantes ?? 0} intentos.`;
-      } else if (err.status === 410 || err.status === 423) {
+      } else if (err.status === 423) {
+        msg.className = "msg error";
+        msg.textContent = err.message;
+      } else if (err.status === 410) {
         cerrarConMensaje("Este enlace ya no está disponible", err.message);
       } else {
         msg.className = "msg error";
