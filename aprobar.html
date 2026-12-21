@@ -1379,7 +1379,7 @@
   async function llamar(ruta, cuerpo) {
     const r = await fetch(API + ruta, {
       method: "POST",
-      headers: { "Content-Type": "application/json", apikey: ANON, Authorization: "Bearer " + ANON },
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + ANON },
       body: JSON.stringify(cuerpo),
     });
     const j = await r.json().catch(() => ({}));
