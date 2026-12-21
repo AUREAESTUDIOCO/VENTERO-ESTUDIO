@@ -3541,7 +3541,7 @@ async function sceneApi(path, options = {}) {
 }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const TIPOS = { integral:"Integral", carpinteria_modulos:"Carpintería por módulos", carpinteria_material:"Carpintería por material" };
-const ESTADOS = ["cotizado","aprobado","produccion","instalacion","entregado","cancelado"];
+const ESTADOS = ["cotizado","por_aprobar","aprobado","produccion","instalacion","entregado","cancelado"];
 const COP = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
 
 // ---------- Sesión ----------
