@@ -3519,6 +3519,14 @@ const PRODUCTION_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/produc
 const SCENES_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/scenes";
 const APROB_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb";
 const APROB_PAGINA = "https://aureaestudioco.github.io/VENTERO-ESTUDIO/aprobar.html";
+async function aprobRevocarProyecto(projectId) {
+  const { data } = await db.auth.getSession(), token = data.session && data.session.access_token;
+  if (!token) throw new Error("Tu sesión terminó. Vuelve a entrar.");
+  const r = await fetch(APROB_API + "/aprobaciones/revocar", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ projectId }) });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || "No se pudo revocar la aprobación.");
+  return out;
+}
 async function productionApi(path, options = {}) {
   const { data } = await db.auth.getSession(), token = data.session && data.session.access_token;
   if (!token) throw new Error("Tu sesión terminó. Vuelve a entrar.");
@@ -3791,7 +3799,7 @@ async function cargarClientes() {
   if (error) return alert("Error: " + error.message);
   CLIENTES = data; pintarClientes();
 }
-const ESTADO_T = { cotizado: "Cotizado", aprobado: "Aprobado", produccion: "Producción", instalacion: "Instalación", entregado: "Entregado", cancelado: "Cancelado" };
+const ESTADO_T = { cotizado: "Cotizado", por_aprobar: "Por aprobar", aprobado: "Aprobado", produccion: "Producción", instalacion: "Instalación", entregado: "Entregado", cancelado: "Cancelado" };
 function pintarClientes() {
   pintarInicio();
   const n = {}; PROYS.forEach(p => { n[p.cliente_id] = (n[p.cliente_id] || 0) + 1; });
@@ -3926,7 +3934,7 @@ function pintarProyectos() {
   }).join("") || `<tr><td colspan="10" class="nota">${f ? "Este cliente aún no tiene proyectos." : "Aún no hay proyectos. Crea el primero con «NUEVO PROYECTO»."}</td></tr>`;
 }
 $("p-filtro").addEventListener("change", pintarProyectos);
-const KB_COLS = ["cotizado", "aprobado", "produccion", "instalacion", "entregado", "cancelado"];
+const KB_COLS = ["cotizado", "por_aprobar", "aprobado", "produccion", "instalacion", "entregado", "cancelado"];
 function pintarKanban(lista) {
   const col = p => KB_COLS.includes(p.estado) ? p.estado : "cotizado";
   $("kanban").innerHTML = KB_COLS.map(k => {
@@ -3935,12 +3943,24 @@ function pintarKanban(lista) {
       <div class="n">${esc(p.numero || "—")}${(p.cotizaciones || []).length ? " · " + esc((p.cotizaciones || []).map(q => q.numero).filter(Boolean).join(", ")) : ""}</div>
       <div class="t">${esc(p.nombre)}</div>
       <div class="m">${esc(p.clientes?.nombre || "")}<br>${esc(TIPOS[p.tipo] || p.tipo || "")}${p.asesores ? " · " + esc(p.asesores.nombre) : ""}<br>${esc(fechaHora(p.creado_en))}</div>
-      <div class="a"><button class="btn primary sm" data-kb-esc="${p.id}" type="button">Abrir escena</button><select data-kb-mover="${p.id}" title="Mover a otro estado">${KB_COLS.map(e => `<option value="${e}" ${e === col(p) ? "selected" : ""}>${ESTADO_T[e]}</option>`).join("")}</select><button class="btn pel sm" data-kb-del="${p.id}" type="button" title="Eliminar proyecto">✕</button></div></div>`).join("") || '<p class="nota kb-v">Sin proyectos</p>'}</div></div>`;
+      <div class="a"><button class="btn primary sm" data-kb-esc="${p.id}" type="button">Abrir escena</button>${p.estado === "por_aprobar" ? `<button class="btn sm" data-kb-revocar="${p.id}" type="button">Revocar envío</button>` : ""}<select data-kb-mover="${p.id}" title="Mover a otro estado">${KB_COLS.map(e => `<option value="${e}" ${e === col(p) ? "selected" : ""}>${ESTADO_T[e]}</option>`).join("")}</select><button class="btn pel sm" data-kb-del="${p.id}" type="button" title="Eliminar proyecto">✕</button></div></div>`).join("") || '<p class="nota kb-v">Sin proyectos</p>'}</div></div>`;
   }).join("");
 }
 async function moverProy(id, estado) {
   const p = PROYS.find(x => x.id === id); if (!p || p.estado === estado) return;
   const anterior = p.estado;
+  if (estado === "por_aprobar") { alert("Para enviar a aprobación, finaliza la escena y usa «Enviar a aprobación» dentro de ella."); return pintarProyectos(); }
+  if (anterior === "por_aprobar") {
+    if (estado === "aprobado") { alert("El proyecto pasa a «Aprobado» solo cuando el cliente firma el paquete."); return pintarProyectos(); }
+    if (!confirm("Esto anulará el enlace que tiene el cliente y el proyecto volverá a «Cotizado». ¿Revocar la aprobación?")) return pintarProyectos();
+    try { await aprobRevocarProyecto(id); }
+    catch (x) {
+      if (!/No hay una aprobación pendiente/.test(x.message)) { alert("No se pudo revocar: " + x.message); return pintarProyectos(); }
+      const { error: eR } = await db.from("proyectos").update({ estado: "cotizado" }).eq("id", id);
+      if (eR) { alert("Error: " + eR.message); return pintarProyectos(); }
+    }
+    return cargarProyectos();
+  }
   if (estado === "entregado" && !confirm(`¿Marcar «${p.nombre}» como ENTREGADO?\n\nSe eliminarán de Supabase todas sus fichas QR y archivos de mecanizado. Esta acción no se puede deshacer.`)) { pintarProyectos(); return; }
   const { error } = await db.from("proyectos").update({ estado }).eq("id", id);
   if (error) { alert("Error: " + error.message); return pintarProyectos(); }
@@ -3958,6 +3978,7 @@ async function moverProy(id, estado) {
 }
 const kb = $("kanban");
 kb.addEventListener("click", e => {
+  const rv = e.target.closest("[data-kb-revocar]"); if (rv) return moverProy(rv.dataset.kbRevocar, "cotizado");
   const es = e.target.closest("[data-kb-esc]"), de = e.target.closest("[data-kb-del]");
   const t = es ? document.querySelector('#lista-proyectos [data-esc-proy="' + es.dataset.kbEsc + '"]') : de ? document.querySelector('#lista-proyectos [data-del-proy="' + de.dataset.kbDel + '"]') : null;
   if (t) t.click();
@@ -8900,12 +8921,15 @@ const Editor = (function () {
     setTimeout(() => { if (window.Visor3D) window.Visor3D.redimensionar(); refrescarVisor(); if (window.Visor3D) window.Visor3D.encuadrar(); }, 30);
   }
   async function cerrarEscena(irInicio) {
-    clearTimeout(guardadoT); if (!(await guardarLocal(false))) return; limpiarActiva(); salirEscena(); document.body.classList.remove("scene-flow"); $("mo-cons").classList.add("hidden");
+    clearTimeout(guardadoT); if (!(await guardarLocal(false)) && !confirm("No se pudo sincronizar la escena con Supabase (el proyecto puede estar en aprobación). ¿Salir de todos modos? La copia local queda guardada en este equipo.")) return; limpiarActiva(); salirEscena(); document.body.classList.remove("scene-flow"); $("mo-cons").classList.add("hidden");
     if (irInicio) { const b = document.querySelector('[data-tab="proyectos"]'); if (b) b.click(); }
   }
   async function reabrirEscena() {
     if (!soloLectura) return; if (!confirm("Esta escena está FINALIZADA. ¿Reabrirla para editarla? (Quedará de nuevo como borrador.)")) return;
-    soloLectura = false; escEstado = "borrador"; escSnap = null; await guardarLocal(false); pintarEstado(); refrescarEscena(); emsg("Escena reabierta como borrador.");
+    const previo = { est: escEstado, snap: escSnap };
+    soloLectura = false; escEstado = "borrador"; escSnap = null;
+    if (!(await guardarLocal(false))) { soloLectura = true; escEstado = previo.est; escSnap = previo.snap; pintarEstado(); return emsg("No se puede reabrir: el proyecto está en aprobación o aprobado. Revoca el envío desde el tablero o desde la escena.", true); }
+    pintarEstado(); refrescarEscena(); emsg("Escena reabierta como borrador.");
   }
   async function agregarInstancia(origenId, cantN) {
     if (ro()) return;
