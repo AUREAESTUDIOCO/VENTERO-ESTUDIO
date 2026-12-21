@@ -1741,8 +1741,8 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
           <button class="btn" id="es-h3d" type="button" title="Cargar los modelos 3D (STEP, DXF, OBJ, STL) de tus bisagras, correderas y demás herrajes">MODELOS 3D</button>
           <button class="btn" id="es-opt" type="button" title="Previsualizar cómo se acomodan las piezas en las láminas (seccionadora)">OPTIMIZAR TABLEROS</button>
           <button class="btn hidden" id="es-reabrir" type="button">Reabrir para editar</button>
-          <button class="btn hidden" id="es-aprobar" type="button">Enviar a aprobación</button>
-          <button class="btn hidden" id="es-revocar" type="button">Revocar envío</button>
+          <button class="btn" id="es-aprobar" type="button" disabled title="Disponible cuando la escena esté finalizada">Enviar a aprobación</button>
+          <button class="btn" id="es-revocar" type="button" disabled title="Disponible cuando la escena esté finalizada">Revocar envío</button>
           <button class="btn" id="es-escenas" type="button" title="Todas las escenas creadas, por proyecto">PROYECTOS</button>
           <button class="btn" id="es-guardar" type="button" title="Guardar la escena o guardar un módulo de la escena como módulo base">Guardar</button>
           <span class="ed-seg" id="es-vistas"><button type="button" class="btn" data-esvista="iso">Isométrica</button><button type="button" class="btn" data-esvista="sup">Planta</button><button type="button" class="btn" data-esvista="frontal">Alzado</button><button type="button" class="btn" data-esvista="lado">Lateral</button></span><button class="btn" id="es-walk" type="button" title="Recorrer y editar la escena a escala humana">Caminar</button>
@@ -8751,7 +8751,7 @@ const Editor = (function () {
     if (!$("es-proy")) return;
     $("es-proy").textContent = escProy ? [escProy.numero, escProy.nombre, escProy.cliente].filter(Boolean).join(" · ") : "Sin proyecto";
     $("es-estado").textContent = escLockAjena ? "EN USO por " + escLockPor + " · solo lectura" : soloLectura ? "FINAL · solo lectura" : "Borrador" + (escGuard ? " · Supabase " + escGuard : "");
-    $("es-estado").classList.toggle("final", soloLectura); $("es-aprobar").classList.toggle("hidden", escEstado !== "final"); $("es-revocar").classList.toggle("hidden", escEstado !== "final"); $("es-reabrir").classList.toggle("hidden", escEstado !== "final" || escLockAjena);
+    $("es-estado").classList.toggle("final", soloLectura); $("es-aprobar").disabled = escEstado !== "final"; $("es-revocar").disabled = escEstado !== "final"; $("es-reabrir").classList.toggle("hidden", escEstado !== "final" || escLockAjena);
     $("es-nombre").readOnly = soloLectura;
   }
   function limpiarActiva() { soltarEscena(escId); escLockAjena = false; escLockPor = ""; escBase = null; escConfl = false; finDibujo(true); finMover(false); clearTimeout(guardadoT); escId = null; escProy = null; escNombre = ""; escEstado = "borrador"; escCreada = null; escExport = null; escSnap = null; matEsc = null; escTex = {}; escCorte = null; escMec = null; escPres = null; copias = {}; escDefs = {}; instancias = []; fijos = []; selUid = null; selFijo = null; soloLectura = false; escGuard = ""; }
@@ -10515,6 +10515,43 @@ const Editor = (function () {
       } catch (e) { res(null); }
     });
   }
+  // Ventana con el enlace y el código del cliente, cada uno con su botón Copiar
+  function mostrarCredenciales(enlace, codigo, expira) {
+    const fondo = document.createElement("div");
+    fondo.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:9999";
+    const caja = document.createElement("div");
+    caja.style.cssText = "background:#fff;color:#111;border-radius:10px;padding:22px;width:min(560px,92vw);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif";
+    const h = document.createElement("h3"); h.textContent = "Paquete enviado al cliente"; h.style.margin = "0 0 6px";
+    const intro = document.createElement("p"); intro.textContent = "Copia el enlace y el código y envíaselos al cliente. El código solo se muestra esta vez.";
+    intro.style.cssText = "margin:0 0 16px;font-size:14px;color:#555;line-height:1.5";
+    async function copiar(texto, btn) {
+      try { await navigator.clipboard.writeText(texto); }
+      catch (e) { const t = document.createElement("textarea"); t.value = texto; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
+      const previo = btn.textContent; btn.textContent = "Copiado ✓";
+      setTimeout(() => { btn.textContent = previo; }, 1500);
+    }
+    function fila(etiqueta, valor, grande) {
+      const wrap = document.createElement("div"); wrap.style.cssText = "margin-bottom:14px";
+      const l = document.createElement("div"); l.textContent = etiqueta; l.style.cssText = "font-size:13px;color:#666;margin-bottom:4px";
+      const linea = document.createElement("div"); linea.style.cssText = "display:flex;gap:8px;align-items:center";
+      const input = document.createElement("input"); input.type = "text"; input.readOnly = true; input.value = valor;
+      input.style.cssText = "flex:1;min-width:0;padding:10px 12px;border:1px solid #bbb;border-radius:8px;font-size:" + (grande ? "24px;letter-spacing:.3em;text-align:center;font-weight:600" : "14px") + ";font-family:inherit;background:#fafafa";
+      input.addEventListener("focus", () => input.select());
+      const btn = document.createElement("button"); btn.type = "button"; btn.textContent = "Copiar";
+      btn.style.cssText = "padding:10px 14px;border:0;border-radius:8px;background:#111;color:#fff;cursor:pointer;font-size:14px;white-space:nowrap";
+      btn.addEventListener("click", () => copiar(valor, btn));
+      linea.append(input, btn); wrap.append(l, linea); return wrap;
+    }
+    const vence = document.createElement("p"); vence.textContent = "Vence: " + new Date(expira).toLocaleString("es-CO");
+    vence.style.cssText = "margin:0 0 16px;font-size:13px;color:#666";
+    const cerrar = document.createElement("button"); cerrar.type = "button"; cerrar.textContent = "Cerrar";
+    cerrar.style.cssText = "padding:10px 18px;border:1px solid #bbb;border-radius:8px;background:#fff;color:#111;cursor:pointer;font-size:14px";
+    cerrar.addEventListener("click", () => fondo.remove());
+    const pie = document.createElement("div"); pie.style.cssText = "display:flex;justify-content:flex-end;margin-top:6px"; pie.append(cerrar);
+    caja.append(h, intro, fila("Enlace para el cliente", enlace, false), fila("Código de 6 dígitos", codigo, true), vence, pie);
+    fondo.append(caja); fondo.addEventListener("click", e => { if (e.target === fondo) fondo.remove(); });
+    document.body.append(fondo);
+  }
   async function enviarAprobacion() {
     if (!escId || escEstado !== "final" || !escProy || !escProy.id) return emsg("Finaliza la escena (con su proyecto) antes de enviarla a aprobación.", true);
     if (!confirm("Se generará el paquete para el cliente (escena, modelos, planos y vista) y un enlace con código de 6 dígitos. Si ya había un enlace pendiente, quedará anulado. ¿Continuar?")) return;
@@ -10542,7 +10579,7 @@ const Editor = (function () {
         if (!up.ok) throw new Error("No se pudo subir " + p.nombre + ". Revoca el envío y vuelve a intentarlo.");
       }
       const enlace = APROB_PAGINA + "#t=" + r.token;
-      alert("Paquete enviado al cliente.\n\nEnlace:\n" + enlace + "\n\nCódigo (solo se muestra esta vez):\n" + r.codigo + "\n\nVence: " + new Date(r.expira).toLocaleString("es-CO"));
+      mostrarCredenciales(enlace, r.codigo, r.expira);
       emsg("Enviado a aprobación ✓");
     } catch (err) { emsg("No se pudo enviar a aprobación: " + err.message, true); }
   }
