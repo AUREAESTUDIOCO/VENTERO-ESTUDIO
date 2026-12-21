@@ -1741,6 +1741,8 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
           <button class="btn" id="es-h3d" type="button" title="Cargar los modelos 3D (STEP, DXF, OBJ, STL) de tus bisagras, correderas y demás herrajes">MODELOS 3D</button>
           <button class="btn" id="es-opt" type="button" title="Previsualizar cómo se acomodan las piezas en las láminas (seccionadora)">OPTIMIZAR TABLEROS</button>
           <button class="btn hidden" id="es-reabrir" type="button">Reabrir para editar</button>
+          <button class="btn hidden" id="es-aprobar" type="button">Enviar a aprobación</button>
+          <button class="btn hidden" id="es-revocar" type="button">Revocar envío</button>
           <button class="btn" id="es-escenas" type="button" title="Todas las escenas creadas, por proyecto">PROYECTOS</button>
           <button class="btn" id="es-guardar" type="button" title="Guardar la escena o guardar un módulo de la escena como módulo base">Guardar</button>
           <span class="ed-seg" id="es-vistas"><button type="button" class="btn" data-esvista="iso">Isométrica</button><button type="button" class="btn" data-esvista="sup">Planta</button><button type="button" class="btn" data-esvista="frontal">Alzado</button><button type="button" class="btn" data-esvista="lado">Lateral</button></span><button class="btn" id="es-walk" type="button" title="Recorrer y editar la escena a escala humana">Caminar</button>
@@ -3515,6 +3517,8 @@ try {
 }
 const PRODUCTION_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/production";
 const SCENES_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/scenes";
+const APROB_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb";
+const APROB_PAGINA = "https://venteroestudio.com/aprobar.html";
 async function productionApi(path, options = {}) {
   const { data } = await db.auth.getSession(), token = data.session && data.session.access_token;
   if (!token) throw new Error("Tu sesión terminó. Vuelve a entrar.");
@@ -8747,7 +8751,7 @@ const Editor = (function () {
     if (!$("es-proy")) return;
     $("es-proy").textContent = escProy ? [escProy.numero, escProy.nombre, escProy.cliente].filter(Boolean).join(" · ") : "Sin proyecto";
     $("es-estado").textContent = escLockAjena ? "EN USO por " + escLockPor + " · solo lectura" : soloLectura ? "FINAL · solo lectura" : "Borrador" + (escGuard ? " · Supabase " + escGuard : "");
-    $("es-estado").classList.toggle("final", soloLectura); $("es-reabrir").classList.toggle("hidden", escEstado !== "final" || escLockAjena);
+    $("es-estado").classList.toggle("final", soloLectura); $("es-aprobar").classList.toggle("hidden", escEstado !== "final"); $("es-revocar").classList.toggle("hidden", escEstado !== "final"); $("es-reabrir").classList.toggle("hidden", escEstado !== "final" || escLockAjena);
     $("es-nombre").readOnly = soloLectura;
   }
   function limpiarActiva() { soltarEscena(escId); escLockAjena = false; escLockPor = ""; escBase = null; escConfl = false; finDibujo(true); finMover(false); clearTimeout(guardadoT); escId = null; escProy = null; escNombre = ""; escEstado = "borrador"; escCreada = null; escExport = null; escSnap = null; matEsc = null; escTex = {}; escCorte = null; escMec = null; escPres = null; copias = {}; escDefs = {}; instancias = []; fijos = []; selUid = null; selFijo = null; soloLectura = false; escGuard = ""; }
@@ -10481,6 +10485,73 @@ const Editor = (function () {
       if (tipo !== "etq") msgc(tipo === "cot" || tipo === "costos" ? (tipo === "cot" ? "Cotización" : "Hoja de costos") + " generada." : `${tipo === "xlsx" ? "Excel" : tipo === "pdf" ? "PDF" : tipo === "opt" ? "Plano de corte" : "Etiquetas"} generado: ${d.materiales.length} material(es), ${n} piezas numeradas.` + (d.avisos.length ? ` ⚠ ${d.avisos.length} aviso(s).` : ""));
     } catch (err) { msgc("No se pudo exportar: " + err.message, true); }
   }
+  // ---------- Envío a aprobación del cliente ----------
+  async function aprobApi(metodo, ruta, cuerpo) {
+    const { data } = await db.auth.getSession(), token = data.session && data.session.access_token;
+    if (!token) throw new Error("Tu sesión terminó. Vuelve a entrar.");
+    const r = await fetch(APROB_API + ruta, { method: metodo, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || "No se pudo completar la operación de aprobación.");
+    return out;
+  }
+  // modelos 3D usados por la escena, en JSON (los Float32Array pasan a listas) para que el visor del cliente los dibuje
+  function modelosDeEscena(vista) {
+    const Mo = window.Modelos3D; if (!Mo || !Mo.LIB) return [];
+    const txt = JSON.stringify(vista);
+    return Mo.LIB.items.filter(m => txt.includes(m.id)).map(m => JSON.parse(JSON.stringify(
+      { id: m.id, tipo: m.tipo, nombre: m.nombre, codigo: m.codigo, d: m.d, len: m.len, pos: m.pos, partes: m.partes, predeterminado: m.predeterminado, creado: m.creado },
+      (k, v) => ArrayBuffer.isView(v) ? Array.from(v) : v)));
+  }
+  // captura de la vista 3D actual (PNG)
+  function capturarVista() {
+    return new Promise(res => {
+      try {
+        if (window.Visor3D && window.Visor3D.encuadrar) window.Visor3D.encuadrar();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const cv = document.querySelector("#ed-3d canvas");
+          if (!cv) return res(null);
+          cv.toBlob(b => res(b || null), "image/png");
+        }));
+      } catch (e) { res(null); }
+    });
+  }
+  async function enviarAprobacion() {
+    if (!escId || escEstado !== "final" || !escProy || !escProy.id) return emsg("Finaliza la escena (con su proyecto) antes de enviarla a aprobación.", true);
+    if (!confirm("Se generará el paquete para el cliente (escena, modelos, planos y vista) y un enlace con código de 6 dígitos. Si ya había un enlace pendiente, quedará anulado. ¿Continuar?")) return;
+    try {
+      emsg("Preparando el paquete para el cliente…");
+      const vista = escenaMulti();
+      const hoja = $("co-hoja") ? $("co-hoja").value : "A3";
+      const dd = datosDespiece();
+      const pdf = a => new Blob([typeof a === "string" ? new TextEncoder().encode(a) : a], { type: "application/pdf" });
+      const piezas = [
+        { nombre: "escena.json", tipo: "application/json", datos: new Blob([JSON.stringify({ registro: registroEscena(), vista })], { type: "application/json" }) },
+        { nombre: "modelos.json", tipo: "application/json", datos: new Blob([JSON.stringify(modelosDeEscena(vista))], { type: "application/json" }) },
+        { nombre: "despiece.pdf", tipo: "application/pdf", datos: pdf(DespEscena.pdf(dd, hoja)) },
+        { nombre: "cortes.pdf", tipo: "application/pdf", datos: pdf(DespEscena.pdfCorte(dd, calcCorte(dd), hoja)) },
+      ];
+      const png = await capturarVista();
+      if (png) piezas.push({ nombre: "vista.png", tipo: "image/png", datos: png });
+
+      const r = await aprobApi("POST", "/aprobaciones", { projectId: escProy.id, archivos: piezas.map(p => ({ nombre: p.nombre, tipo: p.tipo })) });
+      emsg("Subiendo archivos al paquete…");
+      for (const p of piezas) {
+        const subida = (r.archivos || []).find(a => a.nombre === p.nombre);
+        if (!subida || !subida.url) throw new Error("El servidor no devolvió la subida de " + p.nombre + ".");
+        const up = await fetch(subida.url, { method: "PUT", headers: { "Content-Type": p.tipo }, body: p.datos });
+        if (!up.ok) throw new Error("No se pudo subir " + p.nombre + ". Revoca el envío y vuelve a intentarlo.");
+      }
+      const enlace = APROB_PAGINA + "#t=" + r.token;
+      alert("Paquete enviado al cliente.\n\nEnlace:\n" + enlace + "\n\nCódigo (solo se muestra esta vez):\n" + r.codigo + "\n\nVence: " + new Date(r.expira).toLocaleString("es-CO"));
+      emsg("Enviado a aprobación ✓");
+    } catch (err) { emsg("No se pudo enviar a aprobación: " + err.message, true); }
+  }
+  async function revocarAprobacion() {
+    if (!escProy || !escProy.id) return;
+    if (!confirm("Se anulará el enlace pendiente y el proyecto volverá a «cotizado». ¿Revocar?")) return;
+    try { await aprobApi("POST", "/aprobaciones/revocar", { projectId: escProy.id }); emsg("Enlace revocado ✓"); }
+    catch (err) { emsg(err.message, true); }
+  }
   async function finalizarEscena() {
     const msgc = (t, mal) => { const m = $("co-msg"); m.textContent = t; m.className = "nota " + (mal ? "mal" : "bien"); };
     if (!instancias.length) return msgc("La escena no tiene módulos.", true);
@@ -10497,6 +10568,8 @@ const Editor = (function () {
   }
   function montarCons() {
     $("es-cons").addEventListener("click", prepararProduccion);
+    $("es-aprobar").addEventListener("click", enviarAprobacion);
+    $("es-revocar").addEventListener("click", revocarAprobacion);
     $("es-h3d").addEventListener("click", () => abrirH3D());
     document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#ed-h3d")) abrirH3D(); });
     frEventos();
