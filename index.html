@@ -10568,8 +10568,6 @@ const Editor = (function () {
   }
   function montarCons() {
     $("es-cons").addEventListener("click", prepararProduccion);
-    $("es-aprobar").addEventListener("click", enviarAprobacion);
-    $("es-revocar").addEventListener("click", revocarAprobacion);
     $("es-h3d").addEventListener("click", () => abrirH3D());
     document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#ed-h3d")) abrirH3D(); });
     frEventos();
@@ -10676,7 +10674,7 @@ const Editor = (function () {
       ["MÓDULOS", [["Agregar", ["es-add"]]]],
       ["EDITAR", [["Selección", [editarAyuda]]]],
       ["VISTA", [["Cámara", ["es-vistas", "es-walk"]]]],
-      ["PRODUCCIÓN", [["Revisar y preparar", ["es-cons"]]]],
+      ["PRODUCCIÓN", [["Revisar y preparar", ["es-cons"]], ["Aprobación del cliente", ["es-aprobar", "es-revocar"]]]],
       ["MÁS OPCIONES", [["Configuración avanzada", ["es-mats", "es-h3d", "es-opt", "es-escenas"]]]]
     ];
     const cab = document.createElement("div"); cab.className = "es-cab";
@@ -10741,6 +10739,8 @@ const Editor = (function () {
     });
     $("es-volver").addEventListener("click", () => { if (confirm("¿Guardar todos los cambios y cerrar la escena? Volverás a Proyectos.")) cerrarEscena(true); });
     $("es-reabrir").addEventListener("click", reabrirEscena);
+    $("es-aprobar").addEventListener("click", enviarAprobacion);
+    $("es-revocar").addEventListener("click", revocarAprobacion);
     $("es-mats").addEventListener("click", cambiarMatEscena);
     $("es-dist-ck").addEventListener("change", pintarDist);
     $("es-herr").addEventListener("change", refrescarEscena); $("es-veta").addEventListener("change", refrescarEscena);
