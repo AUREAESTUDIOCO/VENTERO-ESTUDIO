@@ -3518,7 +3518,7 @@ try {
 const PRODUCTION_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/production";
 const SCENES_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/scenes";
 const APROB_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb";
-const APROB_PAGINA = "https://venteroestudio.com/aprobar.html";
+const APROB_PAGINA = "https://aureaestudioco.github.io/VENTERO-ESTUDIO/aprobar.html";
 async function productionApi(path, options = {}) {
   const { data } = await db.auth.getSession(), token = data.session && data.session.access_token;
   if (!token) throw new Error("Tu sesión terminó. Vuelve a entrar.");
