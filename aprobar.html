@@ -34,6 +34,8 @@
   .fila { display:flex; align-items:center; gap:8px; margin-top:14px; font-size:14px; }
   #ed-3d { width:100%; height:460px; background:#fff; border:1px solid var(--linea); border-radius:8px; position:relative; overflow:hidden; }
   #ed-3d canvas { display:block; width:100% !important; height:100% !important; }
+  #ed-3d:fullscreen { width:100vw; height:100vh; border:0; border-radius:0; }
+  #btn-pantalla { margin:0 0 10px; }
   #ed-3d-msg { font-size:14px; color:var(--gris); padding:8px 2px; }
   img.vista { width:100%; border:1px solid var(--linea); border-radius:8px; display:block; }
   .oculto { display:none !important; }
@@ -62,6 +64,7 @@
     <section id="bloque-visor">
       <h2>Escena en 3D</h2>
       <p class="nota" style="margin:0 0 10px">Solo lectura: puedes girar, acercar y alejar la escena. No se puede modificar.</p>
+      <button type="button" id="btn-pantalla" class="btn-sec">Pantalla completa</button>
       <div id="ed-3d"></div>
       <div id="ed-3d-msg"></div>
     </section>
@@ -325,7 +328,7 @@
   const cont = document.getElementById("ed-3d"), msgEl = document.getElementById("ed-3d-msg");
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   } catch (e) { msgEl.textContent = "Este navegador no puede mostrar 3D (WebGL no disponible)."; return; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0xffffff, 1);
@@ -1367,7 +1370,7 @@
 <script>
   // ---- Configuración ----
   const API = "https://qvyqtnuwyptcmgfxmmhn.supabase.co/functions/v1/make-server-e26c21fb";
-  const ANON = "sb_publishable_owaSwQDd3PAJEXzJk_36eg_fP76-rSZ";
+  const ANON = "PEGAR_AQUI_LA_CLAVE_ANON";
 
   // Token del enlace: viene en el fragmento (#t=...) y no se envía al servidor de la página.
   const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
@@ -1448,6 +1451,11 @@
     p.textContent = "Este enlace no es válido. Pide al estudio que te envíe uno nuevo.";
     $("msg-acceso").appendChild(p);
   }
+
+  $("btn-pantalla").addEventListener("click", () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else $("ed-3d").requestFullscreen && $("ed-3d").requestFullscreen();
+  });
 
   $("form-acceso").addEventListener("submit", async (e) => {
     e.preventDefault();

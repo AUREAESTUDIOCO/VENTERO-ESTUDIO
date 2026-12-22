@@ -3519,12 +3519,13 @@ const PRODUCTION_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/produc
 const SCENES_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb/scenes";
 const APROB_API = SUPABASE_URL + "/functions/v1/make-server-e26c21fb";
 const APROB_PAGINA = "https://aureaestudioco.github.io/VENTERO-ESTUDIO/aprobar.html";
-async function aprobRevocarProyecto(projectId) {
+// API de aprobación del cliente (sesión del equipo). Lanza un Error con el mensaje del servidor si falla.
+async function aprobApi(metodo, ruta, cuerpo) {
   const { data } = await db.auth.getSession(), token = data.session && data.session.access_token;
   if (!token) throw new Error("Tu sesión terminó. Vuelve a entrar.");
-  const r = await fetch(APROB_API + "/aprobaciones/revocar", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ projectId }) });
+  const r = await fetch(APROB_API + ruta, { method: metodo, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
   const out = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(out.error || "No se pudo revocar la aprobación.");
+  if (!r.ok) throw new Error(out.error || "No se pudo completar la operación de aprobación.");
   return out;
 }
 async function productionApi(path, options = {}) {
@@ -3953,7 +3954,7 @@ async function moverProy(id, estado) {
   if (anterior === "por_aprobar") {
     if (estado === "aprobado") { alert("El proyecto pasa a «Aprobado» solo cuando el cliente firma el paquete."); return pintarProyectos(); }
     if (!confirm("Esto anulará el enlace que tiene el cliente y el proyecto volverá a «Cotizado». ¿Revocar la aprobación?")) return pintarProyectos();
-    try { await aprobRevocarProyecto(id); }
+    try { await aprobApi("POST", "/aprobaciones/revocar", { projectId: id }); }
     catch (x) {
       if (!/No hay una aprobación pendiente/.test(x.message)) { alert("No se pudo revocar: " + x.message); return pintarProyectos(); }
       const { error: eR } = await db.from("proyectos").update({ estado: "cotizado" }).eq("id", id);
@@ -10510,14 +10511,6 @@ const Editor = (function () {
     } catch (err) { msgc("No se pudo exportar: " + err.message, true); }
   }
   // ---------- Envío a aprobación del cliente ----------
-  async function aprobApi(metodo, ruta, cuerpo) {
-    const { data } = await db.auth.getSession(), token = data.session && data.session.access_token;
-    if (!token) throw new Error("Tu sesión terminó. Vuelve a entrar.");
-    const r = await fetch(APROB_API + ruta, { method: metodo, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
-    const out = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(out.error || "No se pudo completar la operación de aprobación.");
-    return out;
-  }
   // modelos 3D usados por la escena, en JSON (los Float32Array pasan a listas) para que el visor del cliente los dibuje
   function modelosDeEscena(vista) {
     const Mo = window.Modelos3D; if (!Mo || !Mo.LIB) return [];
@@ -11540,7 +11533,7 @@ if (document.getElementById('app') && !document.getElementById('app').classList.
   const cont = document.getElementById("ed-3d"), msgEl = document.getElementById("ed-3d-msg");
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   } catch (e) { msgEl.textContent = "Este navegador no puede mostrar 3D (WebGL no disponible)."; return; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0xffffff, 1);
