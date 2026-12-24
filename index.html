@@ -457,18 +457,15 @@ header #ed-esc-bar #es-msg { max-width:260px; overflow:hidden; text-overflow:ell
 
 /* Propiedades de la pieza: tres columnas para ver todo sin desplazarse */
 #mo-prop .ed-mp { max-height:calc(100vh - 16px); }
-#mo-prop .ed-cols.tres { grid-template-columns:minmax(0,.9fr) minmax(0,.9fr) minmax(0,1.7fr); gap:0 12px; }
 #mo-prop .ed-fs { margin:0 0 6px; padding:4px 10px 6px; }
 #mo-prop .ed-campo { margin-bottom:3px; }
 #mo-prop #ed-props { padding:6px 12px 2px; }
 #mo-prop .nota { margin:3px 0; line-height:1.25; }
-@media (max-width:1150px) { #mo-prop .ed-cols.tres { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } #mo-prop .ed-cols.tres > :nth-child(3) { grid-column:1 / -1; } }
-@media (max-width:820px) { #mo-prop .ed-cols.tres { grid-template-columns:minmax(0,1fr); } }
-#mo-prop .ed-cols.tres { grid-template-columns:minmax(0,.78fr) minmax(0,.78fr) minmax(0,2.3fr); }
+@media (max-width:1150px) { #mo-prop .ed-cols.tres > :nth-child(3) { grid-column:1 / -1; } }
 #mo-prop .ed-tab td, #mo-prop .ed-tab th { padding:3px 6px; }
 #mo-prop .ed-tab select { min-width:78px; }
 #mo-prop .fr-tab tr { padding:5px 8px; margin-bottom:4px; }
-#mo-prop .ed-cols.tres { grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr); }
+#mo-prop .ed-cols.tres { grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr); gap:0 12px; }
 #mo-prop .ed-campo { grid-template-columns:70px 1fr 84px; }
 #mo-prop .ed-campo.simple { grid-template-columns:70px 1fr; }
 #mo-prop [data-t="grosor"], #mo-prop #ed-cantos select { min-width:110px; }
@@ -1208,7 +1205,6 @@ body.scene-flow header nav { margin-left: 18px; }
 body.scene-flow header nav #hdr-esc-info { margin-left: auto; }
 
 /* ===== MODULUM v7.9 · visualización global al 80 % ===== */
-html { zoom: .8; }
 @media print {
   html { zoom: 1; }
 }
@@ -1287,7 +1283,6 @@ table {
     overflow-y: auto;
   }
 }
-}
   @media (max-width: 768px) {
  #modulum-mobile-toggle {
     position: fixed;
@@ -1319,7 +1314,7 @@ table {
     display: none;
     position: fixed;
     inset: 0;
-    z-index: 9985
+    z-index: 9985;
     background: rgba(0, 0, 0, 0.5);
   }
 
@@ -1362,6 +1357,8 @@ table {
     text-align: left !important;
     color: #f8fafc !important;
   }
+
+}
 
 @media (min-width: 769px) {
   #modulum-mobile-toggle,
@@ -1509,7 +1506,6 @@ body:is([data-rol="asesor"], [data-rol="produccion"], [data-rol="lectura"]) :is(
 
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
 
